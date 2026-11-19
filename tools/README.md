@@ -2,9 +2,9 @@
 
 ## README screenshots
 
-Run `python3 tools/capture_readme.py` to render six **720 × 720 P4** images:
+Run `python3 tools/capture_readme.py` to render five **720 × 720 P4** images:
 the production Brookesia launcher, Crystal shell Quick Settings panel, Clock,
-Weather, Calculator, and Ethernet diagnostics. Output goes to `docs/images/`;
+Weather and Calculator. Output goes to `docs/images/`;
 use `--output-dir PATH` for a separate preview directory.
 
 The headless LVGL harness compiles the current production P4 stylesheet,

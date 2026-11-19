@@ -9,6 +9,7 @@ copying snippets from the original migration proposals.
 - [P4.1 build, flash and bring-up](ESP32_P4_PHASE1_VALIDATION.md)
 - [P4.2 visual and interaction acceptance](ESP32_P4_PHASE2_VALIDATION.md)
 - [P4.3 network expansion](ESP32_P4_PHASE3_VALIDATION.md)
+- [P4.4 optimization work and measured host results](ESP32_P4_PHASE4_OPTIMIZATION.md)
 - [Factory baseline and assumption corrections](../../reference/esp32-p4-factory/README.md)
 - [Sanitized P4.1 boot evidence](../../test-evidence/p4-phase1/2026-11-14-boot.txt)
 
@@ -26,3 +27,5 @@ a substitute for the verified baseline above.
 
 For the preserved S3 target, see the [S3 command guide](../../guides/ESP_IDF_COMMAND_GUIDE.md).
 Return to the [documentation index](../../README.md).
+
+- [P4.5 capabilities: design, implementation and device checks](ESP32_P4_PHASE45_CAPABILITIES.md)

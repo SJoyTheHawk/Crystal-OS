@@ -12,6 +12,8 @@ CHECK=r'''
 #include <cstdio>
 #include "systems/phone/esp_brookesia_phone.hpp"
 LV_IMG_DECLARE(crystal_ethernet_status_icon);
+LV_IMG_DECLARE(crystal_video_icon);
+extern "C" void crystal_video_icon_prepare(void);
 enum class CrystalNetworkType { None, Wifi, Ethernet };
 static CrystalNetworkType active;
 static CrystalNetworkType crystal_network_active_type(){return active;}
@@ -120,6 +122,28 @@ int main(){
         else assert(lv_obj_get_width(img)==lv_area_get_width(&original));
     }
     assert(launcher.del());
+    crystal_video_icon_prepare();
+    info.image.resource=&crystal_video_icon;
+    ESP_Brookesia_AppLauncherIcon video(phone,info,data);assert(video.begin(panel));advance();
+    auto *video_img=find_image(panel,&crystal_video_icon);assert(video_img);
+    for(auto event:{LV_EVENT_RELEASED,LV_EVENT_PRESSED,LV_EVENT_PRESS_LOST}) {
+        lv_event_send(video_img,event,nullptr);advance();
+        auto *shot=lv_snapshot_take(panel,LV_IMG_CF_TRUE_COLOR);assert(shot);
+        auto va=box(video_img),pr=box(panel);int vx=va.x1-pr.x1,vy=va.y1-pr.y1;
+        int vw=lv_area_get_width(&va);
+        assert(pixel(shot,vx+1,vy+1).full==lv_color_black().full);
+        // Full-bleed artwork lets the shared OS mask define the entire contour.
+        assert(pixel(shot,vx+vw/2,vy+2).full==lv_color_hex(0x087bdb).full);
+        lv_snapshot_free(shot);
+    }
+    assert(video.del());
+    auto *video_frame=switcher(panel,&crystal_video_icon,400);assert(video_frame);
+    lv_obj_clear_flag(video_frame,LV_OBJ_FLAG_HIDDEN);lv_obj_set_pos(video_frame,100,100);advance();
+    auto *video_shot=lv_snapshot_take(panel,LV_IMG_CF_TRUE_COLOR);assert(video_shot);
+    auto vf=box(video_frame),vp=box(panel);int vfx=vf.x1-vp.x1,vfy=vf.y1-vp.y1;
+    assert(pixel(video_shot,vfx+1,vfy+1).full==lv_color_black().full);
+    assert(pixel(video_shot,vfx+lv_area_get_width(&vf)/2,vfy+2).full==lv_color_hex(0x087bdb).full);
+    lv_snapshot_free(video_shot);lv_obj_del(video_frame);
     // Source-edge markers must survive 1.5x scaling inside the rounded frame.
     for(int y=0;y<64;++y)for(int x=0;x<64;++x)
         if(x<4 || y<4 || x>=60 || y>=60)white[y*64+x]=lv_color_hex(0xff0000);
@@ -161,7 +185,7 @@ set(CMAKE_CXX_STANDARD 17)
 set(LV_CONF_PATH "{temp}/lv_conf.h" CACHE STRING "" FORCE)
 add_subdirectory("{ROOT}/managed_components/lvgl__lvgl" lvgl)
 file(GLOB_RECURSE SOURCES "{brookesia}/core/*.cpp" "{brookesia}/core/*.c" "{brookesia}/widgets/*.cpp" "{brookesia}/systems/phone/*.cpp" "{brookesia}/assets/*.c")
-add_executable(check check.cpp {chr(36)}{{SOURCES}} "{ROOT}/components/ethernet_app/src/ethernet_icon.c")
+add_executable(check check.cpp {chr(36)}{{SOURCES}} "{ROOT}/components/crystal_shell/src/crystal_network_icon.c" "{ROOT}/components/video_app/src/video_icon.c")
 target_include_directories(check PRIVATE "{brookesia}" "{temp}")
 target_compile_definitions(check PRIVATE CONFIG_IDF_TARGET_ESP32P4=1 ESP_BROOKESIA_KCONFIG_IGNORE ESP_BROOKESIA_CONF_SKIP ESP_BROOKESIA_SQUARELINE_USE_INTERNAL_UI_HELPERS=1 ESP_BROOKESIA_SQ1_4_1_LV8_3_11)
 target_compile_options(check PRIVATE -g -fsanitize=address -Wno-c99-designator -Wno-reorder-init-list)

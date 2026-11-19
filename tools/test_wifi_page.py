@@ -296,96 +296,7 @@ int main() {
 }
 '''
 
-ETHERNET_BASE = r'''
-#pragma once
-#include <vector>
-#include "lvgl.h"
-class CrystalApp {
-public:
-    CrystalApp(const char *,const void *) {}
-    virtual ~CrystalApp()=default;
-    virtual bool onCreate(){return true;}
-    virtual bool onPause(){return true;}
-    virtual bool onResume(){return true;}
-    virtual bool onDestroy(){return true;}
-    lv_area_t getVisualArea(){return {0,0,719,679};}
-    bool trackObject(lv_obj_t *object){objects.push_back(object);return true;}
-    void cleanup(){for(auto *object:objects)lv_obj_del(object);objects.clear();}
-    std::vector<lv_obj_t *> objects;
-};
-'''
 
-ETHERNET_CHECK = r'''
-#include <cassert>
-#include <cstdio>
-#include <cstring>
-#include <arpa/inet.h>
-#include "ethernet_app.hpp"
-#include "crystal_ethernet.hpp"
-#include "crystal_network_policy.hpp"
-static CrystalEthernetInfo info;
-static CrystalNetworkType active;
-CrystalEthernetInfo crystal_ethernet_info(){return info;}
-CrystalNetworkType crystal_network_active_type(){return active;}
-const char *crystal_network_type_name(CrystalNetworkType type){return type==CrystalNetworkType::Ethernet?"Ethernet":type==CrystalNetworkType::WiFi?"WiFi":"Offline";}
-static void flush(lv_disp_drv_t *display,const lv_area_t *,lv_color_t *){lv_disp_flush_ready(display);}
-static void advance(int ms){for(int i=0;i<ms;i+=10){lv_tick_inc(10);lv_timer_handler();}}
-static unsigned timers(void *owner){unsigned count=0;for(auto *t=lv_timer_get_next(nullptr);t;t=lv_timer_get_next(t))if(t->user_data==owner)++count;return count;}
-static void snapshot(lv_obj_t *root){
-    auto *shot=lv_snapshot_take(root,LV_IMG_CF_TRUE_COLOR);assert(shot);
-    auto *file=std::fopen("ethernet-app.ppm","wb");assert(file);
-    std::fprintf(file,"P6\n%u %u\n255\n",shot->header.w,shot->header.h);
-    auto *pixels=reinterpret_cast<const lv_color_t *>(shot->data);
-    for(unsigned i=0;i<shot->header.w*shot->header.h;++i){
-        lv_color32_t c;c.full=lv_color_to32(pixels[i]);
-        const unsigned char rgb[]={c.ch.red,c.ch.green,c.ch.blue};
-        std::fwrite(rgb,1,3,file);
-    }
-    std::fclose(file);lv_snapshot_free(shot);
-}
-int main(){
-    lv_init();static lv_color_t pixels[720*20];static lv_disp_draw_buf_t buffer;
-    lv_disp_draw_buf_init(&buffer,pixels,nullptr,720*20);static lv_disp_drv_t driver;
-    lv_disp_drv_init(&driver);driver.hor_res=driver.ver_res=720;driver.draw_buf=&buffer;driver.flush_cb=flush;
-    auto *display=lv_disp_drv_register(&driver);EthernetInfoApp app;
-    info.supported=true;assert(app.onCreate());assert(timers(&app)==1);advance(40);
-    auto *root=app.objects.at(0);assert(lv_obj_get_child_cnt(root)==9);
-    auto *row=lv_obj_get_child(root,1);
-    auto value=[&](unsigned index){return lv_obj_get_child(lv_obj_get_child(root,index+1),1);};
-    assert(!std::strcmp(lv_label_get_text(value(0)),"Starting..."));
-    info.initialized=info.started=info.link=info.has_ip=true;
-    info.ip=inet_addr("192.168.1.233");info.mask=inet_addr("255.255.255.0");
-    info.gateway=info.dns=inet_addr("192.168.1.1");
-    info.mac[0]=0x02;info.mac[5]=0xAB;info.speed_mbps=100;info.full_duplex=true;
-    active=CrystalNetworkType::Ethernet;advance(1100);
-    assert(!std::strcmp(lv_label_get_text(value(0)),"Connected"));
-    assert(!std::strcmp(lv_label_get_text(value(2)),"192.168.1.233"));
-    assert(!std::strcmp(lv_label_get_text(value(6)),"02:00:00:00:00:AB"));
-    assert(!std::strcmp(lv_label_get_text(value(7)),"100 Mbps - Full duplex"));
-    for(unsigned i=0;i<8;++i){
-        auto *r=lv_obj_get_child(root,i+1);auto *title=lv_obj_get_child(r,0);
-        assert(!lv_obj_has_flag(r,LV_OBJ_FLAG_CLICKABLE));
-        lv_area_t rbox{},tbox{},vbox{};lv_obj_get_coords(r,&rbox);
-        lv_obj_get_coords(title,&tbox);lv_obj_get_coords(value(i),&vbox);
-        assert(tbox.y2<vbox.y1 && vbox.y2<rbox.y2);
-        assert(vbox.x1-rbox.x1>=24 && rbox.x2-vbox.x2>=24);
-        lv_point_t size;lv_txt_get_size(&size,lv_label_get_text(value(i)),&lv_font_montserrat_20,0,0,LV_COORD_MAX,LV_TEXT_FLAG_NONE);
-        assert(size.x<=lv_obj_get_width(value(i)));
-    }
-    const char *stable=lv_label_get_text(value(2));advance(2100);
-    assert(stable==lv_label_get_text(value(2)));snapshot(root);
-    assert(app.onPause() && timers(&app)==0);info.has_ip=info.link=false;advance(2100);
-    assert(!std::strcmp(lv_label_get_text(value(0)),"Connected"));
-    active=CrystalNetworkType::WiFi;assert(app.onResume());assert(app.onResume());
-    assert(timers(&app)==1 && !std::strcmp(lv_label_get_text(value(0)),"Cable disconnected"));
-    assert(!std::strcmp(lv_label_get_text(value(2)),"Not assigned"));
-    assert(!std::strcmp(lv_label_get_text(value(7)),"No link"));
-    assert(app.onDestroy() && timers(&app)==0);app.cleanup();advance(2100);
-    assert(app.onCreate());assert(timers(&app)==1);
-    assert(app.onDestroy());app.cleanup();advance(1100);lv_disp_remove(display);
-    (void)row;std::puts("PASS: production Ethernet app states, readable rows, idle refresh, pause/resume timer uniqueness and destroy/relaunch cleanup");
-}
-'''
 
 GEOMETRY = r'''
 #include <cassert>
@@ -578,8 +489,6 @@ def main():
         (temp / 'esp_err.h').write_text('#pragma once\nusing esp_err_t=int;constexpr int ESP_OK=0;\n')
         (temp / 'lv_conf.h').write_text(CONF + '\n#define LV_FONT_MONTSERRAT_24 1\n#define LV_FONT_MONTSERRAT_28 1\n#define LV_COLOR_SCREEN_TRANSP 1\n')
         (temp / 'check.cpp').write_text(code)
-        (temp / 'ethernet_check.cpp').write_text(ETHERNET_CHECK)
-        (temp / 'crystal_app.hpp').write_text(ETHERNET_BASE)
         (temp / 'lwip').mkdir()
         (temp / 'lwip/ip4_addr.h').write_text('#pragma once\n#include <arpa/inet.h>\nusing ip4_addr_t=uint32_t;\ninline char *ip4addr_ntoa_r(const ip4_addr_t *ip,char *out,int size){return const_cast<char *>(inet_ntop(AF_INET,ip,out,size));}\n')
         (temp / 'geometry.cpp').write_text(GEOMETRY)
@@ -606,13 +515,6 @@ target_link_options(check PRIVATE -fsanitize=address)
 target_link_libraries(check PRIVATE lvgl)
 ''')
         with (temp/'CMakeLists.txt').open('a') as cmake:
-            cmake.write(f'''
-add_executable(ethernet_check ethernet_check.cpp "{ROOT}/components/ethernet_app/src/ethernet_app.cpp" "{ROOT}/components/ethernet_app/src/ethernet_icon.c")
-target_include_directories(ethernet_check PRIVATE "{temp}" "{ROOT}/components/ethernet_app/include")
-target_compile_options(ethernet_check PRIVATE -g -fsanitize=address,undefined)
-target_link_options(ethernet_check PRIVATE -fsanitize=address,undefined)
-target_link_libraries(ethernet_check PRIVATE lvgl)
-''')
             for target,value in [('s3',0),('p4',1)]:
                 cmake.write(f'''
 add_executable(geometry_{target} geometry.cpp "{ROOT}/components/crystal_shell/src/crystal_keyboard.cpp")
@@ -623,9 +525,8 @@ target_link_options(geometry_{target} PRIVATE -fsanitize=address)
 target_link_libraries(geometry_{target} PRIVATE lvgl)
 ''')
         subprocess.run(['cmake', '-S', str(temp), '-B', str(temp/'build')], check=True)
-        subprocess.run(['cmake','--build',str(temp/'build'),'--target','check','geometry_s3','geometry_p4','ethernet_check','-j','8'], check=True)
+        subprocess.run(['cmake','--build',str(temp/'build'),'--target','check','geometry_s3','geometry_p4','-j','8'], check=True)
         subprocess.run([str(temp/'build/check')], check=True, cwd=temp)
-        subprocess.run([str(temp/'build/ethernet_check')],check=True,cwd=temp)
         geometry={target:json.loads(subprocess.check_output([str(temp/f'build/geometry_{target}')],text=True))
                   for target in ('s3','p4')}
         for dimension in ('width','height'):

@@ -9,7 +9,7 @@
 #include "clock_app.hpp"
 #include "weather_app.hpp"
 #include "calculator_app.hpp"
-#include "ethernet_app.hpp"
+#include "crystal_network_icon.hpp"
 #include "crystal_hal.hpp"
 #include "crystal_stylesheet.hpp"
 
@@ -97,7 +97,6 @@ int main()
     ClockApp clock;
     WeatherApp weather;
     CalculatorApp calculator;
-    EthernetInfoApp ethernet;
     auto *sheet = crystal_stylesheet_create_dark();
     assert(sheet && sheet->core.screen_size.width == 720);
     assert(phone.setTouchDevice(pointer));
@@ -108,7 +107,6 @@ int main()
     assert(phone.installApp(clock) >= 0);
     assert(phone.installApp(weather) >= 0);
     assert(phone.installApp(calculator) >= 0);
-    assert(phone.installApp(ethernet) >= 0);
     auto *bar = phone.getHome().getStatusBar();
     assert(bar);
     assert(bar->setVerticalOffset(2));
@@ -164,11 +162,6 @@ int main()
     assert(has_label(lv_scr_act(), "= 448"));
     capture(display, "calculator.ppm");
 
-    start(ethernet);
-    assert(has_label(lv_scr_act(), "Connected"));
-    assert(has_label(lv_scr_act(), "192.0.2.42"));
-    capture(display, "ethernet.ppm");
-
     assert(phone.sendNavigateEvent(ESP_BROOKESIA_CORE_NAVIGATE_TYPE_HOME));
     settle();
     capture(display, "launcher.ppm");
@@ -180,7 +173,6 @@ int main()
     assert(phone.uninstallApp(clock));
     assert(phone.uninstallApp(weather));
     assert(phone.uninstallApp(calculator));
-    assert(phone.uninstallApp(ethernet));
     assert(phone.del());
     std::puts("PASS: production app, launcher and Quick Settings captures");
 }

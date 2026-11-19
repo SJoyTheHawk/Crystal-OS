@@ -75,10 +75,6 @@ static const uint8_t ethernet_pixels[] = {
     ETH_PIXEL(0),ETH_PIXEL(0),ETH_PIXEL(0),ETH_PIXEL(0),ETH_PIXEL(0),ETH_PIXEL(0),ETH_PIXEL(0),ETH_PIXEL(0),ETH_PIXEL(0),ETH_PIXEL(0),ETH_PIXEL(0),ETH_PIXEL(0),ETH_PIXEL(0),ETH_PIXEL(0),ETH_PIXEL(0),ETH_PIXEL(0),
 };
 #undef ETH_PIXEL
-const lv_img_dsc_t crystal_ethernet_icon = {
-    .header = {.cf = LV_IMG_CF_TRUE_COLOR_ALPHA, .always_zero = 0, .reserved = 0, .w = 32, .h = 32},
-    .data_size = sizeof(ethernet_pixels), .data = ethernet_pixels,
-};
 const lv_img_dsc_t crystal_ethernet_status_icon = {
     .header = {.cf = LV_IMG_CF_TRUE_COLOR_ALPHA, .always_zero = 0, .reserved = 0, .w = 32, .h = 32},
     .data_size = sizeof(ethernet_pixels), .data = ethernet_pixels,

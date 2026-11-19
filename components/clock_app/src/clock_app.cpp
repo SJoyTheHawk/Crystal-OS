@@ -3,12 +3,22 @@
 #include "clock_app.hpp"
 
 #include <stdio.h>
+#include <string.h>
 #include <time.h>
 
 #include "crystal_core.hpp"
 #include "lvgl.h"
 
 namespace {
+// LVGL 8 invalidates and reallocates label text even when it is unchanged.
+// Keep the 200ms input/state polling cadence without redrawing static values.
+void set_label_text_if_changed(lv_obj_t *label, const char *text)
+{
+    if (strcmp(lv_label_get_text(label), text) != 0) {
+        lv_label_set_text(label, text);
+    }
+}
+
 #if CONFIG_IDF_TARGET_ESP32P4
 constexpr lv_coord_t kTabBarHeight = 56;
 constexpr lv_coord_t kTabBottomInset = 48;
@@ -372,8 +382,8 @@ void ClockApp::refresh()
                      local.tm_sec, local.tm_hour >= 12 ? "PM" : "AM");
         }
         snprintf(date_text, sizeof(date_text), "%04d-%02d-%02d", local.tm_year + 1900, local.tm_mon + 1, local.tm_mday);
-        lv_label_set_text(clock_label_, clock_text);
-        lv_label_set_text(date_label_, date_text);
+        set_label_text_if_changed(clock_label_, clock_text);
+        set_label_text_if_changed(date_label_, date_text);
     }
     refresh_timer();
     refresh_stopwatch();
@@ -385,8 +395,8 @@ void ClockApp::refresh_timer()
     const uint32_t shown = (timer.running || timer.paused) ? timer.remaining_seconds : selected_duration_;
     char text[16];
     format_seconds(shown, text, sizeof(text));
-    lv_label_set_text(timer_label_, text);
-    lv_label_set_text(timer_status_, timer.running ? "Running" : (timer.paused ? "Paused" : "Ready"));
+    set_label_text_if_changed(timer_label_, text);
+    set_label_text_if_changed(timer_status_, timer.running ? "Running" : (timer.paused ? "Paused" : "Ready"));
     const uint32_t denominator = selected_duration_ == 0 ? 1 : selected_duration_;
     lv_arc_set_value(timer_arc_, static_cast<int32_t>((shown > denominator ? denominator : shown) * 100 / denominator));
 }
@@ -399,8 +409,8 @@ void ClockApp::refresh_stopwatch()
     }
     char text[16];
     format_seconds(elapsed, text, sizeof(text));
-    lv_label_set_text(stopwatch_label_, text);
-    lv_label_set_text(stopwatch_status_, stopwatch_running_ ? "Running" : "Stopped");
+    set_label_text_if_changed(stopwatch_label_, text);
+    set_label_text_if_changed(stopwatch_status_, stopwatch_running_ ? "Running" : "Stopped");
 }
 
 void ClockApp::tick_cb(lv_timer_t *timer)

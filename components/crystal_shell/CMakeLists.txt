@@ -4,7 +4,7 @@ idf_component_register(
          "src/crystal_boot_screen.cpp"
          "src/crystal_boot_logo.cpp"
          "src/crystal_page_transition.cpp"
-         "src/crystal_ui_metrics.cpp"
+         "src/crystal_ui_metrics.cpp" "src/crystal_network_icon.c"
     INCLUDE_DIRS "include"
     REQUIRES crystal_registry crystal_hal crystal_app crystal_core crystal_control crystal_wifi_diagnostics weather_app esp-brookesia lvgl freertos
 )

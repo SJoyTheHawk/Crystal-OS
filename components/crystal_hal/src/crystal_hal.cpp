@@ -1395,7 +1395,7 @@ void crystal_hal_init()
     uint8_t brightness_scale_version = 0;
     size_t brightness_scale_version_len = sizeof(brightness_scale_version);
     const bool has_brightness_scale_version =
-        s_storage.get("brightness.scale", &brightness_scale_version, &brightness_scale_version_len) &&
+        s_storage.get("bright.scale", &brightness_scale_version, &brightness_scale_version_len) &&
         brightness_scale_version_len == sizeof(brightness_scale_version);
     if (!has_brightness_scale_version || brightness_scale_version < kBrightnessScaleVersion) {
         const uint8_t migrated_brightness = brightness == 0 ? 1 : brightness == 95 ? 100 : brightness;
@@ -1406,7 +1406,7 @@ void crystal_hal_init()
                      static_cast<unsigned>(brightness));
         }
         brightness_scale_version = kBrightnessScaleVersion;
-        (void)s_storage.set("brightness.scale", &brightness_scale_version,
+        (void)s_storage.set("bright.scale", &brightness_scale_version,
                             sizeof(brightness_scale_version));
     }
     s_brightness.restore_cached(brightness);

@@ -4,6 +4,7 @@
 #include "crystal_app.hpp"
 
 LV_IMG_DECLARE(dev_tester_icon);
+class DevDiagnostics;
 #ifdef __cplusplus
 extern "C" {
 #endif
@@ -19,6 +20,8 @@ public:
 protected:
     bool onCreate() override;
     bool onDestroy() override;
+    bool onPause() override;
+    bool onResume() override;
 
 private:
     lv_obj_t *add_field(const char *label, const char *placeholder, lv_coord_t y,
@@ -33,4 +36,6 @@ private:
     lv_obj_t *password_field_ = nullptr;
     lv_obj_t *bottom_field_ = nullptr;
     lv_obj_t *output_ = nullptr;
+    DevDiagnostics *diagnostics_ = nullptr;
+    lv_obj_t *tabs_ = nullptr;
 };

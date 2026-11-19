@@ -1410,6 +1410,10 @@ crystal_network_set_callback([](CrystalNetworkType type, bool connected) {
 
 ### P4.3.2: EthernetInfo App (Factory Pattern)
 
+**2026-11-20:** Standalone Ethernet app removed at user request. Wired networking,
+status-bar indication, Settings → Network → Ethernet, and Resources network
+diagnostics remain. The following section records the earlier implementation.
+
 The factory EthernetInfo source is a useful layout/driver reference; its presence
 does not qualify Ethernet on Crystal. The implemented P4-only Ethernet card is
 in components/ethernet_app and uses HAL snapshots. It displays supported link,
@@ -1615,6 +1619,17 @@ static void enforce_network_policy()
 
 ## Phase P4.4: Validation & Optimization
 
+**Optimization started — 2026-11-20:** This detailed v2 plan is the primary
+roadmap. Track P4.4A (baseline/feature qualification) separately from P4.4B
+(measured optimizations and regression checks). The first Clock redraw
+optimization passes host tests and a signed P4 build. The user has also
+accepted Clock/Weather functional checks; the approximately 199-second serial
+capture supports a short smoke pass with existing diagnostics still tracked.
+Sustained stability, comparative device measurements, and P4.4 closure remain open. See the
+[P4.4 optimization work record](ESP32_P4_PHASE4_OPTIMIZATION.md) for results,
+reproduction commands, and remaining gates. The older GPU/FPS/AES performance
+figures below remain unverified proposals, not acceptance evidence.
+
 **Goal:** Verify all Crystal OS features work on P4, optimize for P4 capabilities.
 
 **Duration:** 5-7 days  
@@ -1755,6 +1770,13 @@ python test_crystal_declarative.py # JSON runtime tests
 
 ## Phase P4.5: New Capabilities (Post-Parity)
 
+**2026-11-20 implementation update:** The user authorized starting P4.5 with P4.4
+qualification still open. Video (MJPEG AVI, user-selected), diagnostics and P4
+256 KiB declarative documents are implemented for device acceptance. No camera
+is connected; camera implementation awaits hardware. See the authoritative
+[design, scope and validation record](ESP32_P4_PHASE45_CAPABILITIES.md). The
+original sketches below are corrected by that record where they differ.
+
 **Goal:** Add features impossible/impractical on S3.
 
 **Duration:** Ongoing (2-4 weeks per feature)  
@@ -1762,15 +1784,18 @@ python test_crystal_declarative.py # JSON runtime tests
 
 ### P4.5.1: Camera App (Phase 18)
 
-P4 BSP includes OV5647 MIPI camera with ISP pipeline.
+No camera is connected. The original OV5647 assumption requires hardware
+verification. Camera implementation is pending; its lifecycle, capture/storage
+and UI design are documented in the P4.5 capability record.
 
 **Features:**
-- Live viewfinder (720x720 @ 50fps)
+- Live viewfinder (720x720 @ 50fps is an unverified target)
 - Photo capture (save to SPIFFS)
-- Face detection overlay (using `components/human_face_detect`)
+- Face detection overlay (model/runtime integration not yet available in Crystal)
 - Settings: brightness, contrast, saturation
 
-**Reference:** P4 example's `components/apps/camera/` (527 lines).
+**Reference:** factory `components/Camera/Camera.cpp`; adapt its display/touch
+takeover to CrystalApp and shared shell ownership.
 
 **Integration:** Wrap in CrystalApp, add to launcher.
 
@@ -1778,23 +1803,26 @@ P4 BSP includes OV5647 MIPI camera with ISP pipeline.
 
 ### P4.5.2: Video Player (Phase 19)
 
-P4 has hardware H.264 decoder.
+**Correction:** P4 has a hardware H.264 encoder; the resolved esp_h264 decoder
+is software. The user selected MJPEG AVI, matching the factory example.
+Current implementation uses esp_new_jpeg 1.0.2 with bounded AVI parsing and
+CrystalApp lifecycle integration; MP4/H.264 is deferred.
 
 **Features:**
-- Play `.mp4` files from SPIFFS/SD card
-- Hardware decode @ 720p/30fps
+- Play MJPEG `.avi` files from SPIFFS or an already mounted SD path
+- Embedded test clip, video-only playback; no automatic SD mount
+- Input ceiling 720x720 / 30fps; device throughput remains unmeasured
 - Playback controls (play/pause/seek)
 
 **Dependencies:**
 ```yaml
-# In main/idf_component.yml:
-esp_video:
-  version: "0.8.*"
-espressif/esp_h264:
-  version: "==1.0.3"
+# P4-only dependency in components/video_app/idf_component.yml:
+espressif/esp_new_jpeg:
+  version: "1.0.2"
 ```
 
-**Reference:** P4 example's `components/apps/video_player/`.
+**Reference:** factory `components/VideoPlayer/VideoPlayer.cpp`. Crystal uses
+the same JPEG decoder with bounded RIFF parsing and lifecycle-safe frame handoff.
 
 **Estimated effort:** 1 week
 
@@ -1808,7 +1836,7 @@ P4's extra memory enables richer developer tools.
 - **Network monitor:** Bandwidth graph (WiFi vs Ethernet)
 - **Frame time graph:** LVGL render performance
 
-**Implementation:** Extend Dev Tester app with charts (LVGL `lv_chart`).
+**Implementation:** Extend Resources (formerly Dev Tester) with charts (LVGL `lv_chart`).
 
 **Estimated effort:** 3-5 days
 
@@ -1816,22 +1844,19 @@ P4's extra memory enables richer developer tools.
 
 P4's 32MB PSRAM allows bigger JSON UIs.
 
-**Current limit:** ~64KB JSON (S3 parser buffer limit)  
-**New limit:** 256KB JSON (4× larger)
+**Verified baseline limit:** 32 KiB JSON (S3 and pre-P4.5 parser)
+**Implemented P4 limit:** 256 KiB JSON (8× baseline); S3 remains 32 KiB.
+Node/binding/action/facade budgets are documented in the P4.5 record.
 
 **Use cases:**
 - Richer dashboards (more widgets, charts)
 - Settings pages with many options
 - Data tables (transit schedules, logs)
 
-**Change:**
-```cpp
-// In components/crystal_declarative/src/crystal_declarative.cpp:
--#define MAX_JSON_SIZE (64 * 1024)
-+#define MAX_JSON_SIZE (256 * 1024)
-```
-
-**Estimated effort:** 1 day (testing only, no code changes)
+**Implementation:** Target-specific constants in crystal_declarative.cpp and
+crystal_ui.cpp. P4 supports 384 nodes, 256 bindings/actions and 768 live facade
+handles. Widget/JSON nesting and other resource limits remain. Production tests
+cover exact byte/node boundaries and failed-launch cleanup for P4 and S3.
 
 ---
 
@@ -2348,10 +2373,10 @@ P4.4, including investigation of the earlier intermittent Weather timeout.
 
 ### Phase P4.5: New Capabilities (Week 4+)
 - [ ] Port camera app from P4 example
-- [ ] Port video player from P4 example
-- [ ] Add advanced diagnostics to Dev Tester
-- [ ] Increase declarative JSON limit to 256KB
-- [ ] Document P4-specific features
+- [x] Implement native MJPEG AVI player using factory JPEG decoder (device acceptance pending)
+- [x] Add advanced diagnostics to Resources (formerly Dev Tester; device acceptance pending)
+- [x] Increase P4 declarative JSON limit to 256 KiB and test target budgets
+- [x] Document P4 designs, supported scope and validation limits
 
 ### Documentation (Ongoing)
 - [ ] Update README.md (add P4 support)

@@ -5,6 +5,7 @@
 #include "esp_log.h"
 
 namespace {
+CrystalDrawMetrics s_draw_metrics{};
 void resources_monitor_apply(lv_disp_t *display, bool enabled)
 {
 #if LV_USE_PERF_MONITOR
@@ -20,6 +21,8 @@ void resources_monitor_apply(lv_disp_t *display, bool enabled)
 #endif
 }
 }
+
+CrystalDrawMetrics crystal_ui_metrics_snapshot() { return s_draw_metrics; }
 
 bool crystal_resources_monitor_enabled()
 {
@@ -55,6 +58,9 @@ uint32_t s_over_budget = 0;
 void monitor(lv_disp_drv_t *driver, uint32_t time, uint32_t pixels)
 {
     if (s_previous_monitor != nullptr) s_previous_monitor(driver, time, pixels);
+    ++s_draw_metrics.frames;
+    s_draw_metrics.total_ms += time;
+    s_draw_metrics.last_ms = time;
     ++s_frames;
     s_total_ms += time;
     s_max_ms = LV_MAX(s_max_ms, time);
@@ -80,6 +86,9 @@ void crystal_ui_metrics_start(lv_disp_t *display)
     if (display == nullptr || display->driver == nullptr || display->driver->monitor_cb == monitor) return;
     s_previous_monitor = display->driver->monitor_cb;
     display->driver->monitor_cb = monitor;
+    const uint32_t sequence = s_draw_metrics.sequence + 1;
+    s_draw_metrics = {};
+    s_draw_metrics.sequence = sequence;
     s_started = lv_tick_get();
 #else
     (void)display;

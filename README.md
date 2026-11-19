@@ -24,18 +24,17 @@ See the [validation records](#project-status) and [documentation index](docs/REA
 
 | Launcher | Quick Settings | Weather |
 |:---:|:---:|:---:|
-| <img src="docs/images/launcher.png" width="240" alt="Crystal OS P4 launcher with Clock, Weather, Calculator, and Ethernet"> | <img src="docs/images/quick_settings.png" width="240" alt="Crystal OS Quick Settings with Wi-Fi, brightness, volume, and power controls"> | <img src="docs/images/weather.png" width="240" alt="Crystal OS Weather app showing conditions in Hong Kong"> |
+| <img src="docs/images/launcher.png" width="240" alt="Crystal OS P4 launcher with selected bundled apps"> | <img src="docs/images/quick_settings.png" width="240" alt="Crystal OS Quick Settings with Wi-Fi, brightness, volume, and power controls"> | <img src="docs/images/weather.png" width="240" alt="Crystal OS Weather app showing conditions in Hong Kong"> |
 
-| Clock | Calculator | Ethernet |
-|:---:|:---:|:---:|
-| <img src="docs/images/clock.png" width="240" alt="Crystal OS P4 Clock app"> | <img src="docs/images/calculator.png" width="240" alt="Crystal OS P4 Calculator app"> | <img src="docs/images/ethernet.png" width="240" alt="Crystal OS P4 Ethernet diagnostics with sample connection details"> |
+| Clock | Calculator |
+|:---:|:---:|
+| <img src="docs/images/clock.png" width="240" alt="Crystal OS P4 Clock app"> | <img src="docs/images/calculator.png" width="240" alt="Crystal OS P4 Calculator app"> |
 
 These **720 × 720 P4 captures** render the production LVGL interfaces and
 Crystal P4 stylesheet in the headless host simulator. The gallery uses selected
 bundled apps and fixed sample time, weather, battery, and network data; it is
-not a photograph or a live device/network reading. Ethernet uses example
-addresses. See [screenshot generation](tools/README.md#readme-screenshots)
-to regenerate all six images.
+not a photograph or a live device/network reading. See [screenshot generation](tools/README.md#readme-screenshots)
+to regenerate the gallery images.
 
 ## Supported hardware
 

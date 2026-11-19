@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Run Phase 14 with production package/registry/Calculator/LVGL under ASan/UBSan."""
+import argparse
 import json
 import os
 from pathlib import Path
@@ -21,6 +22,7 @@ CONF = '''#pragma once
 #define LV_FONT_MONTSERRAT_16 1
 #define LV_FONT_MONTSERRAT_20 1
 #define LV_FONT_MONTSERRAT_22 1
+#define LV_FONT_MONTSERRAT_24 1
 #define LV_FONT_MONTSERRAT_28 1
 #define LV_FONT_MONTSERRAT_48 1
 #define LV_USE_LOG 0
@@ -37,12 +39,24 @@ def fixture(manifest, entries):
 
 
 def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--target', choices=('esp32s3', 'esp32p4'), default='esp32s3')
+    args = parser.parse_args()
     with tempfile.TemporaryDirectory(prefix='crystal-phase14-') as directory:
         temp = Path(directory)
         package = ROOT / 'examples/calculator_package'
         m = crystal.load_manifest(package / 'app.yaml')
         crystal.pack(package, temp / 'calculator.capp')
         crystal.pack(ROOT / 'examples/declarative_dashboard', temp / 'declarative.capp')
+        budget = 256 * 1024 if args.target == 'esp32p4' else 32 * 1024
+        nodes = 384 if args.target == 'esp32p4' else 96
+        for name, count, size in [('limit', nodes, budget), ('oversize', 1, budget + 1), ('overnodes', nodes + 1, 0)]:
+            manifest = dict(crystal.load_manifest(ROOT / 'examples/declarative_dashboard/app.yaml'),
+                            id='org.crystal.budget-' + name, name='Budget ' + name, storage_kb=512)
+            ui = json.dumps({'screen': {'type': 'container', 'children': [
+                {'type': 'label', 'id': 'item' + str(i), 'text': 'Budget ' + str(i)} for i in range(count)]}}, separators=(',', ':')).encode()
+            ui += b' ' * max(0, size - len(ui))
+            (temp / ('budget-' + name + '.capp')).write_bytes(fixture(manifest, [('ui.json', ui)]))
         for example in ('clock', 'weather', 'calculator'):
             visual_package = temp / f'declarative-{example}-source'
             shutil.copytree(ROOT / 'examples/declarative_dashboard', visual_package)
@@ -104,7 +118,7 @@ def main():
                 raise AssertionError('Inspector accepted corrupt package')
             except ValueError:
                 pass
-        work = ROOT / '.cache/phase14-host'
+        work = ROOT / ('.cache/phase14-host-' + args.target)
         work.mkdir(parents=True, exist_ok=True)
         (work / 'lv_conf.h').write_text(CONF)
         cjson = ROOT / 'managed_components/espressif__cjson/cJSON'
@@ -134,7 +148,7 @@ file(GLOB_RECURSE BROOKESIA_SOURCES
     "{brookesia}/assets/*.c")
 add_library(platform STATIC {quoted_sources} ${{BROOKESIA_SOURCES}})
 target_include_directories(platform PUBLIC {quoted_includes})
-target_compile_definitions(platform PUBLIC ESP_BROOKESIA_KCONFIG_IGNORE ESP_BROOKESIA_CONF_SKIP
+target_compile_definitions(platform PUBLIC CONFIG_IDF_TARGET_ESP32P4={int(args.target == 'esp32p4')} ESP_BROOKESIA_KCONFIG_IGNORE ESP_BROOKESIA_CONF_SKIP
     ESP_BROOKESIA_SQUARELINE_USE_INTERNAL_UI_HELPERS=1 ESP_BROOKESIA_SQ1_4_1_LV8_3_11)
 target_link_libraries(platform PUBLIC lvgl)
 add_executable(check "{ROOT}/tools/phase14_check.cpp" "{ROOT}/components/crystal_shell/src/crystal_keyboard.cpp")

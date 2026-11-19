@@ -605,6 +605,27 @@ int main(int argc, char **argv) {
     assert(crystal_app_verify_cleanup(declarative->resources(), &report));
     assert(crystal_registry_uninstall_package("org.crystal.declarative-dashboard")); settle();
     assert(installed_app("org.crystal.declarative-dashboard") == nullptr && crystal_packages().empty());
+    for (const char *name : {"limit", "oversize", "overnodes"}) {
+        const std::string archive = std::string("budget-") + name + ".capp";
+        const std::string id = std::string("org.crystal.budget-") + name;
+        assert(install(archive.c_str()) && crystal_registry_apply_changes());
+        auto *budget_app = installed_app(id.c_str()); assert(budget_app);
+        ESP_Brookesia_CoreAppEventData_t event{budget_app->getId(), ESP_BROOKESIA_CORE_APP_EVENT_TYPE_START, nullptr};
+        const bool accepted = phone.sendAppEvent(&event); settle();
+        if (!std::strcmp(name, "limit")) {
+            assert(accepted && phone.getManager().getActiveApp() == budget_app);
+#if CONFIG_IDF_TARGET_ESP32P4
+            assert(static_cast<DeclarativeApp *>(budget_app)->widget("item383"));
+#else
+            assert(static_cast<DeclarativeApp *>(budget_app)->widget("item95"));
+#endif
+            event.type = ESP_BROOKESIA_CORE_APP_EVENT_TYPE_STOP;
+            assert(phone.sendAppEvent(&event)); settle();
+        } else assert(phone.getManager().getActiveApp() != budget_app);
+        assert(crystal_app_verify_cleanup(budget_app->resources(), &report));
+        assert(crystal_registry_uninstall_package(id.c_str())); settle();
+    }
+    std::puts("PASS: target JSON byte/node boundaries and rejected-launch cleanup");
     assert(install("declarative-denied.capp") && crystal_registry_apply_changes());
     CrystalApp *denied = installed_app("org.crystal.declarative-denied"); assert(denied);
     ESP_Brookesia_CoreAppEventData_t denied_start{denied->getId(), ESP_BROOKESIA_CORE_APP_EVENT_TYPE_START, nullptr};

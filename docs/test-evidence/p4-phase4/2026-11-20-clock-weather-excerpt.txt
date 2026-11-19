@@ -1,0 +1,78 @@
+P4.4 Clock/Weather user validation — reviewed 2026-11-20 (Asia/Hong_Kong)
+Selected original lines; gaps are intentional. No private network identifiers retained.
+Source SHA-256: 224a17d8dde8fce215051afef1deb78aaf41e01b1ecfad8b9864fc4831ef9034
+Source contains 508 lines; timestamps span 25 through 198566 milliseconds.
+Review date is not an assertion of the original capture date.
+
+2: I (25) boot: ESP-IDF v6.1 2nd stage bootloader
+5: I (27) boot: chip revision: v1.3
+55: I (2264) cpu_start: cpu freq: 360000000 Hz
+58: I (2265) app_init: App version:      0.17.0
+59: I (2265) app_init: Compile time:     Nov 19 2026 02:36:20
+60: I (2266) app_init: ELF file SHA256:  6a02c7c61...
+61: I (2266) app_init: ESP-IDF:          v6.1.1
+93: I (2343) crash: No coredump found
+95: W (2344) crystal_core: RTC unavailable or unset; waiting for SNTP
+112: W (2624) gpio: conflict found for GPIO[27]
+114: E (2939) lcd_panel: esp_lcd_panel_swap_xy(60): swap_xy is not supported by this panel
+115: W (2939) DEV_DISPLAY_LCD: Failed to swap LCD panel XY: ESP_ERR_NOT_SUPPORTED
+116: I (2939) DEV_DISPLAY_LCD: Successfully initialized LCD display: display_lcd (sub_type: dsi), panel: 0x4ff3cb4c, io: 0x4ff3cb24
+134: I (2972) crystal_board_p4: P4 MIPI-DSI display and touch ready (720x720)
+136: E (2976) crystal_hal: NVS set key=brightness.scale failed: ESP_ERR_NVS_KEY_TOO_LONG
+141: W (2998) crystal_signature: No initial package signing key configured; signed packages will be rejected
+174: I (4033) eh_init_evt: esp-hosted fw versions: host=3.0.10 coprocessor=0.0.0
+175: E (4034) eh_init_evt: major version mismatch — OTA coprocessor from host
+183: W (5624) crystal_app: Bus Lite onCreate took 2239 ms (budget 200 ms)
+229: I (12887) crystal_hal: WiFi IP acquired; clearing reconnect backoff
+234: I (16802) crystal_core: SNTP synchronized system clock and RTC
+239: I (21008) crystal_app: Clock lifecycle: onCreate
+244: I (46303) crystal_app: Clock lifecycle: onPause
+248: I (50290) crystal_app: Clock lifecycle: onResume
+250: I (63968) crystal_core: timer started: 180 seconds
+251: I (67388) crystal_core: timer paused
+254: I (71618) crystal_core: timer resumed
+257: I (77558) crystal_core: timer reset
+258: I (80648) crystal_core: timer started: 30 seconds
+259: I (87938) crystal_core: timer paused
+260: I (89258) crystal_core: timer resumed
+261: I (112413) crystal_core: timer expired
+274: W (112421) gpio: conflict found for GPIO[53]
+291: I (113015) crystal_hal: timer alarm played
+292: I (113061) crystal_core: toast displayed: Timer finished
+305: W (145911) esp-brookesia: [esp_brookesia_core_manager.cpp:178](startApp)Running app num(1) is already at the limit, will close the oldest app(4)
+306: I (145911) crystal_app: Weather lifecycle: onPause
+307: I (145911) weather_request: cancel id=1
+308: I (145912) crystal_http: request cancellation requested id=1
+329: I (147389) crystal_http: stats requests=2 successes=0 retries=0 failures=0 cancelled=1 peak_body=0
+332: I (147398) crystal_http: heap released id=1 internal=222851 largest_internal=147456 psram=25460800
+367: I (150847) crystal_http: stats requests=3 successes=0 retries=0 failures=0 cancelled=3 peak_body=0
+370: I (150850) crystal_http: heap released id=2 internal=222851 largest_internal=147456 psram=25457716
+373: I (150852) crystal_http: stats requests=3 successes=0 retries=0 failures=0 cancelled=3 peak_body=0
+376: I (150855) crystal_http: heap released id=3 internal=222851 largest_internal=147456 psram=25458776
+403: I (164163) crystal_http: stats requests=4 successes=0 retries=0 failures=0 cancelled=4 peak_body=0
+406: I (164166) crystal_http: heap released id=4 internal=222851 largest_internal=147456 psram=25458396
+434: I (170408) crystal_http: stats requests=5 successes=0 retries=0 failures=0 cancelled=5 peak_body=0
+437: I (170411) crystal_http: heap released id=5 internal=222851 largest_internal=147456 psram=25457500
+450: W (172063) esp-brookesia: [esp_brookesia_core_manager.cpp:178](startApp)Running app num(1) is already at the limit, will close the oldest app(4)
+451: I (172063) crystal_app: Weather lifecycle: onPause
+452: I (172063) weather_request: cancel id=6
+453: I (172064) crystal_http: request cancellation requested id=6
+454: I (172064) crystal_app: Weather lifecycle: onDestroy
+455: I (172067) crystal_app: Clock lifecycle: onCreate
+463: I (173478) crystal_http: request callback id=6 error=ESP_ERR_INVALID_STATE
+464: I (173479) crystal_http: stats requests=6 successes=0 retries=0 failures=0 cancelled=6 peak_body=0
+467: I (173482) crystal_http: heap released id=6 internal=222851 largest_internal=147456 psram=25457080
+468: I (173871) crystal_core: timer paused
+469: I (175371) crystal_core: timer resumed
+481: I (178412) crystal_http: TLS connected id=7
+483: I (178635) crystal_http: body received id=7 bytes=468
+486: I (178641) crystal_http: request completed id=7 attempts=1 elapsed=1932 ms status=200
+487: I (178641) crystal_http: request callback id=7 error=ESP_OK
+488: I (178642) crystal_http: stats requests=7 successes=1 retries=0 failures=0 cancelled=6 peak_body=468
+489: I (178643) crystal_http: stats tls-min internal=222739 largest_internal=147456 psram=25427404
+491: I (178644) crystal_http: heap released id=7 internal=222851 largest_internal=147456 psram=25462656
+498: I (185489) crystal_shell: card crossover committed; active=2, PSRAM free=25457812
+505: I (186897) crystal_shell: card crossover committed; active=3, PSRAM free=25463100
+506: I (198031) crystal_core: timer expired
+507: I (198545) crystal_hal: timer alarm played
+508: I (198566) crystal_core: toast displayed: Timer finished

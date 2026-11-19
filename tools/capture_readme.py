@@ -60,8 +60,9 @@ def main():
                ROOT / 'components/crystal_shell/src/crystal_stylesheet.cpp',
                ROOT / 'components/crystal_shell/src/crystal_page_transition.cpp',
                ROOT / 'components/crystal_shell/src/crystal_ui_metrics.cpp',
+               ROOT / 'components/crystal_shell/src/crystal_network_icon.c',
                capture / 'package_stubs.cpp', capture / 'capture.cpp', capture / 'capture_shell.cpp', capture / 'services.cpp']
-    for app in ('clock_app', 'weather_app', 'calculator_app', 'ethernet_app'):
+    for app in ('clock_app', 'weather_app', 'calculator_app'):
         sources.extend(p for p in sorted((ROOT / f'components/{app}/src').glob('*.cpp')) if p.name != 'weather_request.cpp')
         sources.extend(sorted((ROOT / f'components/{app}/src').glob('*.c')))
     include_dirs = [brookesia, capture / 'stubs', work,
@@ -69,7 +70,7 @@ def main():
                     ROOT / 'components/manage_apps_page/include', ROOT / 'components/crystal_registry/include',
                     ROOT / 'components/crystal_update_view/include']
     include_dirs.extend(ROOT / f'components/{name}/include' for name in
-                        ('crystal_package', 'crystal_app', 'crystal_core', 'crystal_hal', 'crystal_ui', 'crystal_control', 'crystal_wifi_diagnostics', 'clock_app', 'weather_app', 'calculator_app', 'ethernet_app'))
+                        ('crystal_package', 'crystal_app', 'crystal_core', 'crystal_hal', 'crystal_ui', 'crystal_control', 'crystal_wifi_diagnostics', 'clock_app', 'weather_app', 'calculator_app'))
     quoted_sources = '\n'.join(f'"{path}"' for path in sources)
     quoted_includes = '\n'.join(f'"{path}"' for path in include_dirs)
     (work / 'CMakeLists.txt').write_text(f'''cmake_minimum_required(VERSION 3.16)
@@ -96,7 +97,7 @@ target_link_libraries(capture PRIVATE lvgl)
     subprocess.run(['cmake', '-S', str(work), '-B', str(work / 'build')], check=True)
     subprocess.run(['cmake', '--build', str(work / 'build'), '--target', 'capture', '-j', '8'], check=True)
     subprocess.run([str(work / 'build/capture')], check=True, cwd=work)
-    for name in ('clock', 'weather', 'calculator', 'ethernet', 'launcher', 'quick_settings'):
+    for name in ('clock', 'weather', 'calculator', 'launcher', 'quick_settings'):
         png_from_ppm(work / f'{name}.ppm', output / f'{name}.png')
     print(f'Captured screenshots: {output}')
 

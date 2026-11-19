@@ -66,7 +66,11 @@ CrystalUI::Handle CrystalUI::adopt(lv_obj_t *object, lv_obj_t *text) {
     if (!text && lv_obj_check_type(object, &lv_label_class)) text = object;
     if (auto id = handle(object)) { if (text) node(id)->text = text; return id; }
     size_t live = 0; for (const auto &row : nodes_) if (row->object) ++live;
+#if CONFIG_IDF_TARGET_ESP32P4
+    if (live >= 768) return 0;
+#else
     if (live >= 192) return 0;
+#endif
     auto item = std::unique_ptr<Node>(new (std::nothrow) Node{});
     if (!item) return 0;
     item->owner = this; item->id = allocate_handle(); item->object = object; item->text = text;

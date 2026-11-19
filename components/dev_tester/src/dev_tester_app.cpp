@@ -3,6 +3,8 @@
 #include "dev_tester_app.hpp"
 
 #include <stdio.h>
+#include <new>
+#include "dev_diagnostics.hpp"
 
 #include "crystal_shell.hpp"
 #include "lvgl.h"
@@ -50,7 +52,7 @@ constexpr uint32_t kAccent = 0x087bdb;
 }
 
 DevTesterApp::DevTesterApp()
-    : CrystalApp("Dev Tester", &dev_tester_icon)
+    : CrystalApp("Resources", &dev_tester_icon)
 {
     dev_tester_icon_prepare();
 }
@@ -58,8 +60,35 @@ DevTesterApp::DevTesterApp()
 bool DevTesterApp::onCreate()
 {
     const lv_area_t area = getVisualArea();
-    viewport_ = lv_obj_create(lv_scr_act());
+    lv_obj_t *parent = lv_scr_act();
+#if CONFIG_IDF_TARGET_ESP32P4
+    auto *tabs = lv_tabview_create(parent, LV_DIR_TOP, 52);
+    if (!tabs || !trackObject(tabs)) { if (tabs) lv_obj_del(tabs); return false; }
+    tabs_ = tabs;
+    // Horizontal drags belong to Crystal's card navigation, not tab paging.
+    lv_obj_clear_flag(lv_tabview_get_content(tabs), LV_OBJ_FLAG_SCROLLABLE);
+    lv_obj_set_size(tabs, lv_area_get_width(&area), lv_area_get_height(&area));
+    lv_obj_set_pos(tabs, 0, 0);
+    parent = lv_tabview_add_tab(tabs, "Keyboard");
+    lv_obj_set_style_pad_all(parent, 0, 0);
+    lv_obj_clear_flag(parent, LV_OBJ_FLAG_SCROLLABLE);
+    auto *diagnostics = lv_tabview_add_tab(tabs, "Diagnostics");
+    lv_obj_set_style_pad_all(diagnostics, 0, 0);
+    lv_obj_clear_flag(diagnostics, LV_OBJ_FLAG_SCROLLABLE);
+    diagnostics_ = new (std::nothrow) DevDiagnostics(diagnostics);
+    if (!diagnostics_ || !diagnostics_->ready()) return false;
+    lv_obj_add_event_cb(tabs, [](lv_event_t *event) {
+        if (lv_event_get_target(event) != lv_event_get_current_target(event)) return;
+        auto *app = static_cast<DevTesterApp *>(lv_event_get_user_data(event));
+        crystal_keyboard_hide();
+        app->diagnostics_->set_active(lv_tabview_get_tab_act(lv_event_get_current_target(event)) == 1);
+    }, LV_EVENT_VALUE_CHANGED, this);
+#endif
+    viewport_ = lv_obj_create(parent);
     lv_obj_set_size(viewport_, lv_area_get_width(&area), lv_area_get_height(&area));
+#if CONFIG_IDF_TARGET_ESP32P4
+    lv_obj_set_size(viewport_, LV_PCT(100), LV_PCT(100));
+#endif
     lv_obj_set_pos(viewport_, 0, 0);
     lv_obj_set_style_bg_color(viewport_, lv_color_hex(kPage), 0);
     lv_obj_set_style_bg_opa(viewport_, LV_OPA_COVER, 0);
@@ -189,12 +218,35 @@ void DevTesterApp::update_output()
 
 bool DevTesterApp::onDestroy()
 {
+    delete diagnostics_;
+    diagnostics_ = nullptr;
     crystal_keyboard_hide();
+    // Release the tracked root before Crystal's close-time resource audit.
+    // Brookesia deletes its screen later; that is too late for this ledger.
+    if (tabs_) lv_obj_del(tabs_);
+    tabs_ = nullptr;
     viewport_ = nullptr;
     content_ = nullptr;
     top_field_ = nullptr;
     password_field_ = nullptr;
     bottom_field_ = nullptr;
     output_ = nullptr;
+    return true;
+}
+
+bool DevTesterApp::onPause()
+{
+    if (diagnostics_) diagnostics_->set_active(false);
+    crystal_keyboard_hide();
+    return true;
+}
+
+bool DevTesterApp::onResume()
+{
+#if CONFIG_IDF_TARGET_ESP32P4
+    if (diagnostics_ && tabs_) {
+        diagnostics_->set_active(lv_tabview_get_tab_act(tabs_) == 1);
+    }
+#endif
     return true;
 }

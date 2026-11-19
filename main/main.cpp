@@ -24,7 +24,8 @@
 #include "crystal_wifi_diagnostics.hpp"
 #include "crystal_network_policy.hpp"
 #if CONFIG_IDF_TARGET_ESP32P4
-#include "ethernet_app.hpp"
+#include "crystal_network_icon.hpp"
+#include "video_app.hpp"
 #endif
 #include "crystal_crash.h"
 #include "crystal_update.h"
@@ -61,7 +62,7 @@ static CrystalApp *make_clock_app() { return new ClockApp(); }
 static CrystalApp *make_weather_app() { return new WeatherApp(); }
 static CrystalApp *make_calculator_app() { return new CalculatorApp(); }
 #if CONFIG_IDF_TARGET_ESP32P4
-static CrystalApp *make_ethernet_app() { return new EthernetInfoApp(); }
+static CrystalApp *make_video_app() { return new VideoApp(); }
 #endif
 
 static CrystalApp *make_package_app(const CrystalPackageManifest &manifest)
@@ -88,7 +89,7 @@ static const CrystalAppEntry kApps[] = {
     {"weather", make_weather_app, true, 3},
     {"calculator", make_calculator_app, true, 4},
 #if CONFIG_IDF_TARGET_ESP32P4
-    {"ethernet", make_ethernet_app, true, 5},
+    {"video", make_video_app, true, 6},
 #endif
 };
 

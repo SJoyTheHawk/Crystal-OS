@@ -21,12 +21,19 @@
 
 namespace {
 constexpr const char *TAG = "crystal_declarative";
-constexpr unsigned kMaxDocumentBytes = 32768;
+#if CONFIG_IDF_TARGET_ESP32P4
+constexpr unsigned kMaxDocumentBytes = 256 * 1024;
+constexpr unsigned kMaxNodes = 384;
+constexpr unsigned kMaxBindings = 256;
+constexpr unsigned kMaxActions = 256;
+#else
+constexpr unsigned kMaxDocumentBytes = 32 * 1024;
 constexpr unsigned kMaxNodes = 96;
-constexpr unsigned kMaxDepth = 8;
-constexpr unsigned kMaxJsonDepth = 32;
 constexpr unsigned kMaxBindings = 64;
 constexpr unsigned kMaxActions = 64;
+#endif
+constexpr unsigned kMaxDepth = 8;
+constexpr unsigned kMaxJsonDepth = 32;
 constexpr size_t kMaxImageSourceBytes = 256 * 1024;
 constexpr size_t kMaxTotalImageBytes = 128 * 1024;
 constexpr uint16_t kMaxImageDimension = 480;
