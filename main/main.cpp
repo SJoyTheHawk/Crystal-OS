@@ -4,12 +4,14 @@
 
 #include <inttypes.h>
 #include <stdlib.h>
+#include <sys/time.h>
 
 #include "esp_err.h"
 #include "esp_log.h"
 #include "esp_ota_ops.h"
 #include "esp_partition.h"
 #include "esp_timer.h"
+#include "esp_system.h"
 #include "esp_task_wdt.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
@@ -56,6 +58,15 @@ static int64_t s_boot_start_us;
 static bool s_boot_display_locked = false;
 static bool s_boot_ui_visible = false;
 static lv_timer_t *s_package_cleanup_timer = nullptr;
+
+static void log_restart_clock()
+{
+    struct timeval now = {};
+    gettimeofday(&now, nullptr);
+    ESP_LOGI(TAG, "Software restart: epoch=%lld.%06ld clock_ready=%d",
+             static_cast<long long>(now.tv_sec), static_cast<long>(now.tv_usec),
+             crystal_time_is_ready());
+}
 
 static CrystalApp *make_dev_tester_app() { return new DevTesterApp(); }
 static CrystalApp *make_clock_app() { return new ClockApp(); }
@@ -185,6 +196,15 @@ extern "C" void app_main(void)
     ESP_ERROR_CHECK(err);
 
     crystal_crash_init();
+    struct timeval boot_time = {};
+    gettimeofday(&boot_time, nullptr);
+    ESP_LOGI(TAG, "Boot clock: reset=%s (%d) epoch=%lld.%06ld",
+             hal().system_info->reset_reason(), static_cast<int>(esp_reset_reason()),
+             static_cast<long long>(boot_time.tv_sec), static_cast<long>(boot_time.tv_usec));
+    const esp_err_t clock_log_err = esp_register_shutdown_handler(log_restart_clock);
+    if (clock_log_err != ESP_OK) {
+        ESP_LOGW(TAG, "Restart clock logging unavailable: %s", esp_err_to_name(clock_log_err));
+    }
 
     const esp_partition_t *running = esp_ota_get_running_partition();
     esp_ota_img_states_t running_state = ESP_OTA_IMG_UNDEFINED;

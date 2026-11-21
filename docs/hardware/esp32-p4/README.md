@@ -11,6 +11,9 @@ copying snippets from the original migration proposals.
 - [P4.3 network expansion](ESP32_P4_PHASE3_VALIDATION.md)
 - [P4.4 optimization work and measured host results](ESP32_P4_PHASE4_OPTIMIZATION.md)
 - [Factory baseline and assumption corrections](../../reference/esp32-p4-factory/README.md)
+- [RTC driver correction and time-retention limits](RTC_TIME_RETENTION.md)
+- [Display blanking during software restart](RESTART_DISPLAY.md)
+- [GPIO2 restart-button wiring and countdown](GPIO2_RESTART_BUTTON.md) — pending hardware testing
 - [Sanitized P4.1 boot evidence](../../test-evidence/p4-phase1/2026-11-14-boot.txt)
 
 P4.1–P4.3 acceptance covers the documented scopes. P4.4 performance, soak,

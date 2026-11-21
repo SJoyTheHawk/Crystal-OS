@@ -4,6 +4,7 @@
 
 #include "crystal_hal.hpp"
 #include "crystal_brightness_policy.hpp"
+#include "crystal_restart_hold.hpp"
 #include "crystal_network.h"
 #include "crystal_ethernet.hpp"
 
@@ -54,7 +55,6 @@ constexpr int kVolumeMax = 100;
 constexpr const char *kStorageNamespace = "crystal";
 constexpr const char *kWifiEnabledKey = "wifi_enabled";
 constexpr const char *kDhcpKey = "net.dhcp";
-constexpr uint8_t kRtcAddress = 0x51;
 constexpr uint8_t kAxp2101Address = 0x34;
 #if CONFIG_IDF_TARGET_ESP32P4
 constexpr uint32_t kAlarmSampleRate = BSP_AUDIO_SAMPLE_RATE_HZ;
@@ -70,16 +70,20 @@ constexpr size_t kAudioInitMinInternalBlock = 12U * 1024U;
 static const char *TAG = "crystal_hal";
 crystal_hal_button_callback_t s_button_callback = nullptr;
 constexpr size_t kWifiMaxNetworks = 20;
-// The board's only free tactile button. Wired active-low; also the ESP32-S3
-// strapping pin, which is why we only ever read it after boot.
+// P4: separate active-low switch from P3 pin 7 (GPIO2) to pin 4 (GND).
+// GPIO35 remains assigned to Ethernet; ESP_EN is never driven here.
+#if CONFIG_IDF_TARGET_ESP32P4
+constexpr gpio_num_t kResetButtonGpio = GPIO_NUM_2;
+constexpr uint32_t kResetPollMs = 10;
+std::atomic<int32_t> s_restart_hold_remaining{CrystalRestartHold::kInactive};
+#else
+// Preserve the S3's existing active-low BOOT button behavior.
 constexpr gpio_num_t kResetButtonGpio = GPIO_NUM_0;
-constexpr uint32_t kResetHoldMs = 5000;
 constexpr uint32_t kResetPollMs = 100;
+#endif
+constexpr uint32_t kResetHoldMs = CrystalRestartHold::kHoldMs;
 // This buffer is used by the esp_event task; keep it out of that task's stack.
 wifi_ap_record_t s_wifi_records[kWifiMaxNetworks] = {};
-
-static uint8_t bcd_to_bin(uint8_t value) { return static_cast<uint8_t>((value >> 4) * 10 + (value & 0x0f)); }
-static uint8_t bin_to_bcd(uint8_t value) { return static_cast<uint8_t>((value / 10) << 4 | (value % 10)); }
 
 class DeviceBrightness final : public IBrightness {
 public:
@@ -180,7 +184,11 @@ public:
 
 DeviceStorage s_storage;
 
-class FallbackRtc final : public IRtc {
+#if CONFIG_IDF_TARGET_ESP32P4
+// The P4 factory board connects its RTC battery header to the SoC's VBAT pin.
+// ESP-IDF owns the internal RTC timer and retained epoch through POSIX time;
+// this board does not have the S3's I2C PCF85063 at 0x51.
+class SystemRtc final : public IRtc {
 public:
     bool read(struct tm *out) override
     {
@@ -188,7 +196,7 @@ public:
             return false;
         }
         time_t now = ::time(nullptr);
-        return localtime_r(&now, out) != nullptr;
+        return now >= 1577836800 && localtime_r(&now, out) != nullptr;
     }
 
     bool write(const struct tm *in) override
@@ -198,7 +206,7 @@ public:
         }
         struct tm copy = *in;
         const time_t epoch = mktime(&copy);
-        if (epoch < 0) {
+        if (epoch < 1577836800) {
             return false;
         }
         struct timeval tv = {};
@@ -206,6 +214,10 @@ public:
         return settimeofday(&tv, nullptr) == 0;
     }
 };
+#else
+constexpr uint8_t kRtcAddress = 0x51;
+static uint8_t bcd_to_bin(uint8_t value) { return static_cast<uint8_t>((value >> 4) * 10 + (value & 0x0f)); }
+static uint8_t bin_to_bcd(uint8_t value) { return static_cast<uint8_t>((value / 10) << 4 | (value % 10)); }
 
 class Pcf85063Rtc final : public IRtc {
 public:
@@ -250,6 +262,7 @@ private:
     }
     i2c_master_dev_handle_t device_ = nullptr;
 };
+#endif
 
 class DeviceTouch final : public ITouchRaw {
 public:
@@ -1093,7 +1106,11 @@ public:
 };
 
 DeviceBrightness s_brightness;
+#if CONFIG_IDF_TARGET_ESP32P4
+SystemRtc s_rtc;
+#else
 Pcf85063Rtc s_rtc;
+#endif
 esp_codec_dev_handle_t s_speaker = nullptr;
 int s_volume = 85;
 
@@ -1161,10 +1178,28 @@ bool write_alarm_tone(uint32_t frequency_hz, uint32_t duration_ms)
     }
     return true;
 }
-// Polled rather than interrupt-driven: a 5 s hold needs no debounce, and
-// esp_lcd_touch already owns the shared GPIO ISR service.
+// Touch owns the shared GPIO ISR service, so sample the switch in a task.
 void reset_button_task(void *)
 {
+#if CONFIG_IDF_TARGET_ESP32P4
+    CrystalRestartHold hold;
+    int32_t previous = CrystalRestartHold::kInactive;
+    for (;;) {
+        const int32_t remaining = hold.sample(gpio_get_level(kResetButtonGpio) == 0,
+            static_cast<uint32_t>(esp_timer_get_time() / 1000));
+        s_restart_hold_remaining.store(remaining);
+        if (previous < 0 && remaining >= 0) {
+            ESP_LOGI(TAG, "GPIO2 restart hold started; release to cancel");
+            if (s_button_callback != nullptr) s_button_callback();
+        } else if (previous >= 0 && remaining < 0) {
+            ESP_LOGI(TAG, "GPIO2 restart hold cancelled");
+        } else if (previous > 0 && remaining == 0) {
+            ESP_LOGI(TAG, "GPIO2 held 5 seconds; software restart requested");
+        }
+        previous = remaining;
+        vTaskDelay(pdMS_TO_TICKS(kResetPollMs));
+    }
+#else
     uint32_t held_ms = 0;
     bool armed = false;
     bool pressed = false;
@@ -1200,6 +1235,7 @@ void reset_button_task(void *)
             esp_restart();
         }
     }
+#endif
 }
 
 void start_reset_button()
@@ -1430,9 +1466,7 @@ void crystal_hal_init()
         (void)crystal_hal_set_volume(volume);
     }
 
-#if !CONFIG_IDF_TARGET_ESP32P4
     start_reset_button();
-#endif
 
     // Start DNS health monitoring (ESP-IDF bug workaround)
     // Probes one.one.one.one (Cloudflare) - globally available
@@ -1447,6 +1481,15 @@ void crystal_hal_bind_touch(void *lvgl_input_device)
 void crystal_hal_set_button_callback(crystal_hal_button_callback_t callback)
 {
     s_button_callback = callback;
+}
+
+int32_t crystal_hal_restart_hold_remaining_ms()
+{
+#if CONFIG_IDF_TARGET_ESP32P4
+    return s_restart_hold_remaining.load();
+#else
+    return CrystalRestartHold::kInactive;
+#endif
 }
 
 void crystal_hal_timer_alarm()

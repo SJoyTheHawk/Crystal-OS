@@ -31,6 +31,10 @@ CONFIG_FREERTOS_RUN_TIME_COUNTER_TYPE_U64=y
 CONFIG_ESP_NETIF_REPORT_DATA_TRAFFIC=y
 CONFIG_ESP_MAIN_TASK_STACK_SIZE=8192
 
+# The factory P4 board uses the SoC RTC, including its VBAT battery header.
+# Keep the epoch in RTC registers across supported resets.
+CONFIG_LIBC_TIME_SYSCALL_USE_RTC_HRT=y
+
 # Hosted Wi-Fi runs through the existing C6 firmware over SDIO.
 CONFIG_SLAVE_IDF_TARGET_ESP32C6=y
 CONFIG_ESP_HOSTED_CP_TARGET_ESP32C6=y

@@ -20,6 +20,7 @@
 #include "crystal_wifi_diagnostics.hpp"
 #include "crystal_core.hpp"
 #include "crystal_hal.hpp"
+#include "crystal_restart_hold.hpp"
 #include "crystal_ethernet.hpp"
 #include "crystal_network.h"
 #include "crystal_network_policy.hpp"
@@ -625,6 +626,11 @@ ESP_Brookesia_Gesture *s_gesture = nullptr;
 lv_obj_t *s_page_dots = nullptr;
 lv_obj_t *s_home_pill_catcher = nullptr;
 lv_obj_t *s_home_pill = nullptr;
+bool s_restart_hold_active = false;
+#if CONFIG_IDF_TARGET_ESP32P4
+lv_obj_t *s_restart_hold_pill = nullptr;
+bool s_restart_pending = false;
+#endif
 struct HomePillFeedbackState {
     lv_coord_t lift = 0;
     lv_opa_t glow_opa = LV_OPA_TRANSP;
@@ -1137,8 +1143,8 @@ void update_home_pill()
     // that does not fire. The launcher no longer needs a special case: Brookesia's
     // bottom indicator bar is disabled in the stylesheet (see main.cpp), so this is
     // the only pill on every screen.
-    if (s_keyboard_open) {
-        ESP_LOGD(TAG, "Hiding pill: keyboard up");
+    if (s_keyboard_open || s_restart_hold_active) {
+        ESP_LOGD(TAG, "Hiding pill: keyboard or restart countdown");
         lv_anim_del(&s_home_pill_feedback, home_pill_settle_anim);
         apply_home_pill_feedback(0, LV_OPA_TRANSP);
         if (s_home_pill_catcher != nullptr) {
@@ -1160,6 +1166,71 @@ void update_home_pill()
     // on top.
     lv_obj_move_foreground(s_home_pill);
 }
+
+#if CONFIG_IDF_TARGET_ESP32P4
+// All LVGL calls stay on the UI task; the GPIO task publishes only a snapshot.
+void restart_hold_timer(lv_timer_t *)
+{
+    if (s_restart_pending) {
+        // The preceding tick hid the countdown. The board shutdown handler
+        // blanks and holds the backlight off before scanout is reset.
+        esp_restart();
+        return;
+    }
+    const int32_t remaining = crystal_hal_restart_hold_remaining_ms();
+    if (remaining < 0) {
+        if (s_restart_hold_active) {
+            s_restart_hold_active = false;
+            lv_obj_add_flag(s_restart_hold_pill, LV_OBJ_FLAG_HIDDEN);
+            update_home_pill(); // Restores nothing while the keyboard is open.
+        }
+        return;
+    }
+    lv_disp_trig_activity(lv_disp_get_default());
+    if (!s_restart_hold_active) {
+        s_restart_hold_active = true;
+        s_home_gesture_active = false;
+        update_home_pill(); // Cancels feedback and hides the normal touch catcher.
+    }
+    if (remaining == 0) {
+        lv_obj_add_flag(s_restart_hold_pill, LV_OBJ_FLAG_HIDDEN);
+        s_restart_pending = true;
+        return;
+    }
+    const lv_coord_t width = static_cast<lv_coord_t>(
+        (kHomePillWidth * remaining + CrystalRestartHold::kHoldMs - 1) /
+        CrystalRestartHold::kHoldMs);
+    lv_obj_set_width(s_restart_hold_pill, width);
+    lv_obj_align(s_restart_hold_pill, LV_ALIGN_BOTTOM_MID, 0, -kHomePillInset);
+    lv_obj_clear_flag(s_restart_hold_pill, LV_OBJ_FLAG_HIDDEN);
+    lv_obj_move_foreground(s_restart_hold_pill);
+}
+
+bool init_restart_hold_pill()
+{
+    // A visual-only overlay remains visible above the keyboard and dialogs.
+    s_restart_hold_pill = lv_obj_create(lv_layer_sys());
+    if (s_restart_hold_pill == nullptr) return false;
+    lv_obj_remove_style_all(s_restart_hold_pill);
+    lv_obj_set_size(s_restart_hold_pill, kHomePillWidth, kHomePillHeight);
+    lv_obj_set_style_radius(s_restart_hold_pill, LV_RADIUS_CIRCLE, 0);
+    lv_obj_set_style_bg_color(s_restart_hold_pill, lv_color_hex(0xff0000), 0);
+    lv_obj_set_style_bg_opa(s_restart_hold_pill, LV_OPA_COVER, 0);
+    lv_obj_set_style_border_color(s_restart_hold_pill, lv_color_black(), 0);
+    lv_obj_set_style_border_width(s_restart_hold_pill, 1, 0);
+    lv_obj_set_style_border_opa(s_restart_hold_pill, LV_OPA_COVER, 0);
+    lv_obj_align(s_restart_hold_pill, LV_ALIGN_BOTTOM_MID, 0, -kHomePillInset);
+    lv_obj_clear_flag(s_restart_hold_pill, LV_OBJ_FLAG_CLICKABLE |
+                      LV_OBJ_FLAG_SCROLLABLE | LV_OBJ_FLAG_CLICK_FOCUSABLE);
+    lv_obj_add_flag(s_restart_hold_pill, LV_OBJ_FLAG_HIDDEN);
+    if (lv_timer_create(restart_hold_timer, 20, nullptr) == nullptr) {
+        lv_obj_del(s_restart_hold_pill);
+        s_restart_hold_pill = nullptr;
+        return false;
+    }
+    return true;
+}
+#endif
 
 void update_page_dots()
 {
@@ -1265,7 +1336,11 @@ bool init_indicator_overlay()
     lv_obj_clear_flag(s_home_pill, LV_OBJ_FLAG_CLICKABLE | LV_OBJ_FLAG_SCROLLABLE);
     lv_obj_align(s_home_pill, LV_ALIGN_BOTTOM_MID, 0, -kHomePillInset);
     update_home_pill();
+#if CONFIG_IDF_TARGET_ESP32P4
+    return init_restart_hold_pill();
+#else
     return true;
+#endif
 }
 
 // Takes the clipping container returned by show_snapshot_transition(), frees the
@@ -1912,7 +1987,7 @@ void on_gesture_press(lv_event_t *event)
     // Use the same target as the LVGL catcher so feedback and navigation cannot
     // begin from app-owned space.
     auto *info = static_cast<ESP_Brookesia_GestureInfo_t *>(lv_event_get_param(event));
-    if (!s_swallow_wake_touch && info != nullptr &&
+    if (!s_swallow_wake_touch && !s_restart_hold_active && info != nullptr &&
             home_pill_target_contains(info->start_x, info->start_y) &&
             s_home_pill != nullptr && !lv_obj_has_flag(s_home_pill, LV_OBJ_FLAG_HIDDEN)) {
         s_home_gesture_active = true;
@@ -2012,6 +2087,7 @@ void on_gesture_release(lv_event_t *event)
     s_gesture_owner = CrystalGestureOwner::None;
     const bool home_gesture_active = s_home_gesture_active;
     s_home_gesture_active = false;
+    if (s_restart_hold_active && owner == CrystalGestureOwner::Navigation) return;
     if (home_gesture_active) {
         settle_home_pill_feedback();
     }

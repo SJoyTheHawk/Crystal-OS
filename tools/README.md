@@ -63,6 +63,17 @@ tools/test_weather_lifecycle.py for production native Weather and Brookesia
 lifecycle coverage, and tools/test_backend_idle.py for OTA notification/idle
 behavior. These use scripted transports, not live endpoints.
 
+Run `python3 tools/test_crystal_time.py` for production P4/S3 RTC selection,
+retained-clock readiness, manual time, timezone/DST handling and failed RTC
+writes under ASan/UBSan. Clock and I2C doubles exercise the OS behavior without
+setting the host clock. Battery retention requires the separate
+[P4 device checks](../docs/hardware/esp32-p4/RTC_TIME_RETENTION.md).
+
+Run `python3 tools/test_restart_hold.py` for the GPIO2 five-second hold and
+production home-pill callbacks: debounce, cancellation, monotonic timing,
+keyboard restoration and restart ordering under ASan/UBSan. See
+[GPIO2 wiring and device checks](../docs/hardware/esp32-p4/GPIO2_RESTART_BUTTON.md).
+
 ## USB recovery
 
 The recovery tool uses the ESP-IDF build metadata in `build/flasher_args.json`,

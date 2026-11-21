@@ -30,8 +30,8 @@ constexpr int32_t kStaleSeconds = 30 * 60;
 // different day's weather wearing a 48 px font. Six hours is the point where the
 // number is still worth keeping but must not look authoritative.
 constexpr int32_t kExpirySeconds = 6 * 60 * 60;
-// 2020-01-01. The board's PCF85063 has no backup cell, so a cold boot starts the
-// clock near the epoch and stays there until SNTP lands. Anything below this is
+// 2020-01-01. Without retained RTC time, a cold boot starts the clock near the
+// epoch until SNTP or manual setup supplies the time. Anything below this is
 // not a time, it is an unset counter -- the same floor crystal_time_init() uses
 // to reject an RTC read. Two things fall under it: the clock right now, and the
 // fetched_at of a reading that was stamped while the clock was in that state.

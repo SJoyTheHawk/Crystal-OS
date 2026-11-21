@@ -585,10 +585,11 @@ void power_saving_apply(bool enabled)
 
 void sntp_synced(struct timeval *tv)
 {
+    bool rtc_updated = false;
     if (tv != nullptr && hal().rtc != nullptr) {
         struct tm corrected = {};
         if (localtime_r(&tv->tv_sec, &corrected) != nullptr) {
-            (void)hal().rtc->write(&corrected);
+            rtc_updated = hal().rtc->write(&corrected);
         }
     }
     const int64_t monotonic_deadline = s_timer_deadline_us.load();
@@ -609,7 +610,8 @@ void sntp_synced(struct timeval *tv)
         const int32_t last_sync = static_cast<int32_t>(tv->tv_sec);
         store_value("time.last_sync", last_sync);
     }
-    ESP_LOGI(TAG, "SNTP synchronized system clock and RTC");
+    if (rtc_updated) ESP_LOGI(TAG, "SNTP synchronized system clock and RTC");
+    else ESP_LOGW(TAG, "SNTP synchronized system clock; RTC update failed");
 }
 
 void service_task(void *)
@@ -897,6 +899,17 @@ void crystal_time_init()
     setenv("TZ", timezone, 1);
     tzset();
 
+    // IDF retains the native RTC-backed system clock across supported resets.
+    // Accept it before probing an external RTC, which may not be initialized
+    // this early in boot. Do not round-trip a retained epoch through local time
+    // (or discard its subseconds), especially during a daylight-saving overlap.
+    if (::time(nullptr) >= 1577836800) {
+        s_time_valid.store(true);
+        s_time_revision.fetch_add(1);
+        ESP_LOGI(TAG, "System time retained by RTC");
+        return;
+    }
+
     struct tm rtc_time = {};
     if (hal().rtc == nullptr || !hal().rtc->read(&rtc_time)) {
         ESP_LOGW(TAG, "RTC unavailable or unset; waiting for SNTP");
@@ -913,7 +926,7 @@ void crystal_time_init()
     if (settimeofday(&tv, nullptr) == 0) {
         s_time_valid.store(true);
         s_time_revision.fetch_add(1);
-        ESP_LOGI(TAG, "System time initialized from PCF85063");
+        ESP_LOGI(TAG, "System time initialized from RTC");
     }
 }
 
@@ -932,7 +945,7 @@ bool crystal_time_set(const struct tm *local_time)
     if (settimeofday(&tv, nullptr) != 0 || !hal().rtc->write(&adjusted)) return false;
     s_time_valid.store(true);
     s_time_revision.fetch_add(1);
-    ESP_LOGI(TAG, "System and PCF85063 time updated");
+    ESP_LOGI(TAG, "System and RTC time updated");
     return true;
 }
 

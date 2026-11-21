@@ -11,6 +11,8 @@
 #include "esp_board_periph.h"
 #include "esp_lv_adapter.h"
 #include "esp_log.h"
+#include "esp_rom_sys.h"
+#include "esp_system.h"
 #include "esp_spiffs.h"
 #include "driver/gpio.h"
 #include "driver/i2s_std.h"
@@ -39,6 +41,27 @@ static lv_indev_t *s_input;
 #define BSP_AUDIO_RX_PERIPHERAL "i2s_audio_in"
 #define BSP_AUDIO_DAC_DEVICE "audio_dac"
 #define BSP_POWER_AMP_IO GPIO_NUM_53
+#define BSP_BACKLIGHT_IO GPIO_NUM_26
+
+static void display_prepare_restart(void)
+{
+    // The board inverts LEDC output: idle 0 drives the backlight pin high
+    // (off). Stop PWM before scanout/PSRAM is reset, then hold the pad so
+    // the panel stays dark until the next boot configures the off state.
+    const esp_err_t err = ledc_stop(s_brightness_handle->speed_mode,
+                                   s_brightness_handle->channel, 0);
+    if (err != ESP_OK) {
+        ESP_LOGE(TAG, "Restart backlight blanking failed: %s", esp_err_to_name(err));
+        return;
+    }
+    // Allow the low-speed LEDC update to reach the pin before latching it
+    // (five periods of the board's 5 kHz PWM). No LVGL lock is needed.
+    esp_rom_delay_us(1000);
+    const esp_err_t hold_err = gpio_hold_en(BSP_BACKLIGHT_IO);
+    if (hold_err != ESP_OK) {
+        ESP_LOGW(TAG, "Restart backlight hold failed: %s", esp_err_to_name(hold_err));
+    }
+}
 
 static esp_err_t ensure_audio_bus(void)
 {
@@ -116,6 +139,20 @@ static esp_err_t ensure_brightness_device(void)
     }
     if (err != ESP_OK) {
         ESP_LOGE(TAG, "Brightness handle unavailable: %s", esp_err_to_name(err));
+        return err;
+    }
+    // Board metadata initializes inverted PWM at duty 0 (off). Release a
+    // previous restart's hold only after that safe output is configured.
+    err = gpio_hold_dis(BSP_BACKLIGHT_IO);
+    if (err != ESP_OK) {
+        ESP_LOGE(TAG, "Backlight hold release failed: %s", esp_err_to_name(err));
+        s_brightness_handle = NULL;
+        return err;
+    }
+    err = esp_register_shutdown_handler(display_prepare_restart);
+    if (err != ESP_OK) {
+        ESP_LOGE(TAG, "Display shutdown registration failed: %s", esp_err_to_name(err));
+        s_brightness_handle = NULL;
     }
     return err;
 }

@@ -90,7 +90,7 @@ bool crystal_location_accept(uint32_t revision, double latitude, double longitud
 bool crystal_core_consume_wake_touch();
 void crystal_core_wake_display();
 
-// Loads timezone and initializes system time from the hardware RTC before UI startup.
+// Loads timezone and accepts retained system time or restores the board RTC before UI startup.
 void crystal_time_init();
 // Ready state is OS-owned (RTC, SNTP or manual clock setup). Subscribe/off must
 // run on the LVGL task. Notifications, including replay for an already-ready
@@ -110,7 +110,7 @@ bool crystal_time_unsubscribe_ready(uint32_t subscription);
 // LVGL-task-only toast bridge for package runtimes and OS-owned services.
 void crystal_core_show_toast(const char *message);
 
-// Applies local time to both the system clock and the PCF85063 RTC.
+// Applies local time to the system clock and the board's RTC.
 bool crystal_time_set(const struct tm *local_time);
 bool crystal_timezone_apply(const char *posix);
 bool crystal_time_format_24();
