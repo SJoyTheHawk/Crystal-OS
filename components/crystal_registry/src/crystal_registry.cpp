@@ -163,6 +163,12 @@ bool crystal_registry_set_slot(const char *id, uint16_t slot)
 
 bool crystal_registry_apply_changes(void)
 {
+#if CONFIG_CRYSTAL_MODE_KIOSK
+    // The installed list is the fixed kiosk allowlist. Never merge writable
+    // package records into the live launcher from a kiosk build.
+    ESP_LOGI(TAG, "Ignoring live app catalog changes in kiosk mode");
+    return false;
+#else
     if (s_phone == nullptr) {
         ESP_LOGE(TAG, "Phone not set, cannot apply changes");
         return false;
@@ -212,6 +218,7 @@ bool crystal_registry_apply_changes(void)
         ESP_LOGI(TAG, "Applied %s live at slot %u", entry.id, static_cast<unsigned>(slot));
     }
     return ok;
+#endif
 }
 
 void crystal_registry_refresh_catalog(void)
@@ -247,18 +254,32 @@ bool crystal_registry_install(ESP_Brookesia_Phone *phone,
     }
     s_catalog.clear();
     s_package_manifests.clear();
+#if CONFIG_CRYSTAL_MODE_KIOSK
+    if (count != 1 || entries[0].origin != CRYSTAL_ORIGIN_BUILTIN || !entries[0].available) {
+        ESP_LOGE(TAG, "Kiosk registry requires exactly one available firmware-owned app");
+        return false;
+    }
+    s_catalog.push_back(entries[0]);
+#else
     if (count != 0) s_catalog.assign(entries, entries + count);
     sync_package_catalog();
+#endif
     s_installed.clear();
     std::vector<RegistryRow> enabled;
     enabled.reserve(count);
     for (size_t i = 0; i < s_catalog.size(); ++i) {
         const CrystalAppEntry &entry = s_catalog[i];
+#if CONFIG_CRYSTAL_MODE_KIOSK
+        // Kiosk authority is the build-selected firmware factory; user-editable
+        // NVS enable/order flags and writable package records cannot override it.
+        enabled.push_back({&entry, 0, i});
+#else
         if (!crystal_registry_enabled(entry.id, entry.default_enabled)) {
             ESP_LOGI(TAG, "disabled: %s", entry.id);
             continue;
         }
         enabled.push_back({&entry, crystal_registry_slot(entry.id, entry.default_slot), i});
+#endif
     }
 
     std::stable_sort(enabled.begin(), enabled.end(), [](const RegistryRow &a, const RegistryRow &b) {

@@ -28,7 +28,6 @@
 #include "crystal_update_view.h"
 
 extern "C" void crystal_update_snapshot(crystal_update_snapshot_t *out);
-#include "weather_app.hpp"
 #include "esp_brookesia.hpp"
 #include "esp_heap_caps.h"
 #include "esp_log.h"
@@ -58,6 +57,10 @@ static bool s_control_start_pending = false;
 
 static void control_panel_start_worker(void *)
 {
+#if CONFIG_CRYSTAL_MODE_KIOSK
+    ESP_LOGW(TAG, "Ignoring local control panel start request in kiosk mode");
+    vTaskDeleteWithCaps(nullptr);
+#else
     char pairing_pin[7] = {};
     const bool started = crystal_control_enable(pairing_pin);
     bool posted = false;
@@ -72,6 +75,7 @@ static void control_panel_start_worker(void *)
     }
     memset(pairing_pin, 0, sizeof(pairing_pin));
     vTaskDeleteWithCaps(nullptr);
+#endif
 }
 
 static void control_pair_dialog_close()
@@ -883,6 +887,9 @@ void quick_tile_set_text(lv_obj_t *tile, const char *text)
 
 bool create_quick_settings()
 {
+#if CONFIG_CRYSTAL_MODE_KIOSK
+    return false;
+#else
     if (s_quick_root != nullptr) return true;
     s_quick_root = lv_obj_create(lv_layer_top());
     if (s_quick_root == nullptr) return false;
@@ -1013,6 +1020,7 @@ bool create_quick_settings()
     s_quick_settings_open = true;
     crystal_app_cancel_button_focus();
     return true;
+#endif
 }
 
 void update_quick_settings(const ESP_Brookesia_GestureInfo_t &info)
@@ -1267,6 +1275,15 @@ void update_page_dots()
 
 bool init_indicator_overlay()
 {
+#if CONFIG_CRYSTAL_MODE_KIOSK
+#if CONFIG_IDF_TARGET_ESP32P4
+    // Restart is an operator action. Do not expose the P4's long-hold reboot
+    // affordance on the public kiosk surface.
+    return true;
+#else
+    return true;
+#endif
+#else
     const size_t count = crystal_registry_installed_count();
     s_page_dots = lv_obj_create(lv_layer_top());
     if (s_page_dots == nullptr) {
@@ -1341,6 +1358,7 @@ bool init_indicator_overlay()
     return init_restart_hold_pill();
 #else
     return true;
+#endif
 #endif
 }
 
@@ -2006,6 +2024,25 @@ void on_gesture_pressing(lv_event_t *event)
     if (info == nullptr || s_swallow_wake_touch) {
         return;
     }
+#if CONFIG_CRYSTAL_MODE_KIOSK
+    // Swallow system navigation gestures while leaving ordinary in-app touch
+    // gestures available to the fixed app.
+    const lv_coord_t screen_height = lv_disp_get_ver_res(nullptr);
+    const bool top_pull = info->start_y < kTopBand &&
+        info->start_x >= lv_disp_get_hor_res(nullptr) - kQuickCornerWidth &&
+        info->direction == ESP_BROOKESIA_GESTURE_DIR_DOWN;
+    const bool bottom_home = info->start_y >= screen_height - kBottomBand &&
+        info->direction == ESP_BROOKESIA_GESTURE_DIR_UP;
+    // The only foreground app is fixed in kiosk mode, so edge swipes remain
+    // app input instead of entering the app-switch transition machinery.
+    s_gesture_owner = top_pull ? CrystalGestureOwner::QuickSettings :
+        bottom_home ? CrystalGestureOwner::Navigation :
+        CrystalGestureOwner::App;
+    if (os_owns_gesture() && s_gesture != nullptr) {
+        (void)s_gesture->setMaskObjectVisible(true);
+    }
+    return;
+#endif
     if (s_home_gesture_active) {
         update_home_pill_feedback(*info);
     }
@@ -2098,6 +2135,10 @@ void on_gesture_release(lv_event_t *event)
         return;
     }
     if (owner == CrystalGestureOwner::Navigation) {
+#if CONFIG_CRYSTAL_MODE_KIOSK
+        ESP_LOGD(TAG, "Ignoring Home navigation gesture in kiosk mode");
+        return;
+#else
         // kHomeSwipeTravel, not ver_res / 2. Half the screen is right for card
         // switching, where the drag animates a card across and the commit point
         // should be the midpoint. This gesture moves only the home pill rather
@@ -2126,8 +2167,12 @@ void on_gesture_release(lv_event_t *event)
                      info->start_y - info->stop_y, kHomeSwipeTravel);
         }
         return;
+#endif
     }
     if (owner == CrystalGestureOwner::QuickSettings && info != nullptr) {
+#if CONFIG_CRYSTAL_MODE_KIOSK
+        return;
+#else
         lv_area_t panel_area{};
         if (s_quick_panel != nullptr) lv_obj_get_coords(s_quick_panel, &panel_area);
         const bool inside_panel = s_quick_catcher != nullptr && s_quick_panel != nullptr &&
@@ -2137,6 +2182,7 @@ void on_gesture_release(lv_event_t *event)
         if (!s_quick_settings_open) (void)create_quick_settings();
         release_quick_settings(*info);
         return;
+#endif
     }
     if (owner != CrystalGestureOwner::AppSwitch || info == nullptr || s_phone == nullptr || s_switching ||
             s_phone->getManager().getActiveApp() == nullptr) {
@@ -3537,6 +3583,10 @@ void open_restart_confirm()
 
 bool manage_apps_clear_data(const CrystalAppEntry *entry)
 {
+#if CONFIG_CRYSTAL_MODE_KIOSK
+    (void)entry;
+    return false;
+#else
     if (entry == nullptr || s_phone == nullptr) return false;
     CrystalApp *app = nullptr;
     for (size_t i = 0; i < crystal_registry_installed_count(); ++i) {
@@ -3571,6 +3621,7 @@ bool manage_apps_clear_data(const CrystalAppEntry *entry)
     }
     // onPause/onDestroy can save old values. Erase only after STOP completes.
     return app->clearData();
+#endif
 }
 
 void manage_apps_page_open()
@@ -3841,6 +3892,10 @@ void settings_add_wifi_diagnostics(lv_obj_t *content)
 
 void settings_push_developer_tools()
 {
+#if CONFIG_CRYSTAL_MODE_KIOSK
+    ESP_LOGW(TAG, "Developer Tools are unavailable in kiosk mode");
+    return;
+#else
     lv_obj_t *content = system_page_push("Developer Tools");
     if (content == nullptr) return;
     s_developer_tools_page = s_system_page_stack[s_system_page_depth - 1];
@@ -3897,10 +3952,16 @@ void settings_push_developer_tools()
     lv_obj_t *note = settings_status_label(content);
     lv_label_set_text(note, "Use the Wi-Fi panel to install and manage apps. Developers can also install using the USB command-line tool.");
     lv_obj_set_style_text_color(note, lv_color_hex(0x91a0b3), 0);
+#endif
 }
 
 void crystal_shell_control_start_event(const char pairing_pin[7])
 {
+#if CONFIG_CRYSTAL_MODE_KIOSK
+    (void)pairing_pin;
+    crystal_control_disable();
+    return;
+#else
     s_control_start_pending = false;
     // If the user left Developer Tools while the worker was starting, do not
     // leave an enabled server running without showing its one-time pairing PIN.
@@ -3938,10 +3999,15 @@ void crystal_shell_control_start_event(const char pairing_pin[7])
         snprintf(url, sizeof(url), "http://%s/", address);
     }
     control_pair_dialog_build(pairing_pin, url);
+#endif
 }
 
 void crystal_shell_control_action_event(const CrystalControlAction *action)
 {
+#if CONFIG_CRYSTAL_MODE_KIOSK
+    (void)action;
+    return;
+#else
     if (action == nullptr || action->id[0] == '\0' || s_phone == nullptr) return;
     CrystalApp *app = nullptr;
     size_t app_index = SIZE_MAX;
@@ -4002,10 +4068,15 @@ void crystal_shell_control_action_event(const CrystalControlAction *action)
             ESP_LOGW(TAG, "Control-panel clear data failed for %s", action->id);
         }
     }
+#endif
 }
 
 void settings_open()
 {
+#if CONFIG_CRYSTAL_MODE_KIOSK
+    ESP_LOGD(TAG, "Settings are unavailable in kiosk mode");
+    return;
+#else
     if (s_system_page_depth != 0) return;
     lv_obj_t *backdrop = nullptr;
     crystal_page_transition_settle();
@@ -4064,13 +4135,18 @@ void settings_open()
     lv_obj_add_event_cb(developer, [](lv_event_t *) { settings_push_developer_tools(); }, LV_EVENT_CLICKED, nullptr);
     lv_obj_t *system = settings_row(content, "System", hal().system_info != nullptr ? hal().system_info->app_version() : "About and status");
     lv_obj_add_event_cb(system, [](lv_event_t *) { settings_push_system(); }, LV_EVENT_CLICKED, nullptr);
+#endif
 }
 
 void settings_open_at_wifi()
 {
+#if CONFIG_CRYSTAL_MODE_KIOSK
+    return;
+#else
     settings_open();
     settings_push_network();
     wifi_page_open();
+#endif
 }
 
 // The only teardown path for the WiFi page. Every cached pointer into the page
@@ -4088,6 +4164,11 @@ void wifi_page_close()
 // topmost layer and its normal Back behaviour should run.
 bool shell_consume_back()
 {
+#if CONFIG_CRYSTAL_MODE_KIOSK
+    // The kiosk surface has no system pages to dismiss. Keep Back available to
+    // the fixed app's own lifecycle handler.
+    return false;
+#else
     if (crystal_manage_apps_page_dismiss_confirmation()) return true;
     if (crystal_keyboard_is_open()) {
         crystal_keyboard_hide();
@@ -4136,6 +4217,7 @@ bool shell_consume_back()
         return true;
     }
     return false;
+#endif
 }
 
 static void wifi_scan_busy(bool busy)
@@ -4419,8 +4501,12 @@ void crystal_shell_front_layer_changed()
 CrystalGestureOwner crystal_shell_gesture_owner() { return s_gesture_owner; }
 void crystal_shell_set_quick_settings_open(bool open)
 {
+#if CONFIG_CRYSTAL_MODE_KIOSK
+    (void)open;
+#else
     s_quick_settings_open = open;
     if (open) crystal_app_cancel_button_focus();
+#endif
 }
 void crystal_shell_set_keyboard_open(bool open)
 {

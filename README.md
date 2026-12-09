@@ -131,6 +131,42 @@ The helper links the key into the ignored project signing-key path and runs
 `idf.py build`. Once the target and key are configured, normal incremental
 builds use `idf.py build`; there is no need to repeat `set-target`.
 
+### Choose Personal or Kiosk mode
+
+Deployment mode is fixed in the firmware at build time; it cannot be changed
+from Settings. Use a separate build directory for each target and mode so an
+existing `sdkconfig` cannot carry the wrong selection into another image. The
+profile helper configures and builds an isolated directory under
+`build/profiles/`:
+
+```bash
+# Personal mode: the normal multi-app device experience.
+tools/build_profile.py --target esp32p4 --mode personal
+
+# Kiosk mode: one fixed, firmware-built app. Example uses Clock.
+tools/build_profile.py --target esp32p4 --mode kiosk --app clock
+```
+
+The kiosk app ID is required. `clock`, `weather`, and `calculator` are
+available on ESP32-S3 and ESP32-P4; `video` is available only on ESP32-P4.
+The build rejects IDs that are not available for the selected target. To
+choose a profile manually, create a fresh target-specific build directory,
+open menuconfig, then select **Personal** or **Kiosk** and, for Kiosk, set the
+application ID under **Crystal OS Deployment**:
+
+```bash
+idf.py -B build/manual-p4 set-target esp32p4
+idf.py -B build/manual-p4 menuconfig
+# Select the mode and kiosk app ID, then save and exit menuconfig.
+idf.py -B build/manual-p4 build
+```
+
+Use a different build directory for each mode; do not reuse one when changing
+profiles.
+
+Kiosk mode is still experimental: device input, service security, recovery,
+and qualification are incomplete. Do not deploy it as a production kiosk.
+
 Connect the P4 over USB and select its serial port:
 
 ```bash
@@ -145,6 +181,15 @@ idf.py -p "$PORT" app-flash monitor
 Choose the appropriate flash command; a full flash also writes filesystem
 images. The P4 console uses **1,000,000 baud**. The examples use Bash/Zsh;
 press `Ctrl+]` to exit the monitor. Keep the working ESP32-C6 firmware in place.
+To flash one of the isolated P4 profiles built above, use the matching command:
+
+```bash
+idf.py -B build/profiles/esp32p4-personal -p "$PORT" flash monitor
+idf.py -B build/profiles/esp32p4-kiosk-clock -p "$PORT" flash monitor
+```
+
+Run only the line for the profile you intend to install. A full profile flash
+also writes its partition table and filesystem images.
 For partition offsets, migration/recovery details, and the established local
 workflow, use the [P4 build and validation guide](docs/hardware/esp32-p4/ESP32_P4_PHASE1_VALIDATION.md#build-from-the-repository-root).
 The [ESP-IDF command guide](docs/guides/ESP_IDF_COMMAND_GUIDE.md) and

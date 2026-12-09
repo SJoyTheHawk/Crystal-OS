@@ -641,6 +641,11 @@ extern "C" void crystal_control_log_line(const char *app_id, const char *line)
 
 bool crystal_control_enable(char pairing_pin[7])
 {
+#if CONFIG_CRYSTAL_MODE_KIOSK
+    if (pairing_pin != nullptr) pairing_pin[0] = '\0';
+    ESP_LOGW(TAG, "Local control panel is disabled in kiosk mode");
+    return false;
+#else
     if (pairing_pin == nullptr || !crystal_crypto_ready()) return false;
     // This service is intentionally bound only when the device has a LAN
     // address. It is opt-in in Settings and never starts during boot.
@@ -710,6 +715,7 @@ bool crystal_control_enable(char pairing_pin[7])
     std::memcpy(pairing_pin, s_pairing_pin, sizeof(s_pairing_pin));
     ESP_LOGI(TAG, "Local control API enabled for this boot; pairing PIN expires in 10 minutes");
     return true;
+#endif
 }
 
 void crystal_control_disable(void)
@@ -734,6 +740,10 @@ bool crystal_control_enabled(void)
 
 bool crystal_control_usb_start(void)
 {
+#if CONFIG_CRYSTAL_MODE_KIOSK
+    ESP_LOGW(TAG, "USB developer transport is disabled in kiosk mode");
+    return false;
+#else
     if (s_usb_task != nullptr) return true;
     if (!usb_serial_jtag_is_driver_installed()) {
         usb_serial_jtag_driver_config_t config = USB_SERIAL_JTAG_DRIVER_CONFIG_DEFAULT();
@@ -756,4 +766,5 @@ bool crystal_control_usb_start(void)
     }
     ESP_LOGI(TAG, "USB developer transport ready (CRYSTAL/1 INSTALL <bytes>)");
     return true;
+#endif
 }

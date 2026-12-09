@@ -18,16 +18,26 @@
 #include "bsp/display.h"
 #include "bsp/esp-bsp.h"
 #include "esp_brookesia.hpp"
+#if !CONFIG_CRYSTAL_MODE_KIOSK
 #include "dev_tester_app.hpp"
+#endif
+#if !CONFIG_CRYSTAL_MODE_KIOSK || defined(CRYSTAL_KIOSK_APP_CLOCK)
 #include "clock_app.hpp"
+#endif
+#if !CONFIG_CRYSTAL_MODE_KIOSK || defined(CRYSTAL_KIOSK_APP_WEATHER)
 #include "weather_app.hpp"
+#endif
+#if !CONFIG_CRYSTAL_MODE_KIOSK || defined(CRYSTAL_KIOSK_APP_CALCULATOR)
 #include "calculator_app.hpp"
+#endif
 #include "crystal_hal.hpp"
 #include "crystal_wifi_diagnostics.hpp"
 #include "crystal_network_policy.hpp"
 #if CONFIG_IDF_TARGET_ESP32P4
 #include "crystal_network_icon.hpp"
+#if !CONFIG_CRYSTAL_MODE_KIOSK || defined(CRYSTAL_KIOSK_APP_VIDEO)
 #include "video_app.hpp"
+#endif
 #endif
 #include "crystal_crash.h"
 #include "crystal_update.h"
@@ -38,8 +48,10 @@
 #include "crystal_crypto.hpp"
 #include "crystal_memory.h"
 #include "crystal_control.hpp"
+#if !CONFIG_CRYSTAL_MODE_KIOSK
 #include "crystal_declarative.hpp"
 #include "crystal_script.hpp"
+#endif
 #include "crystal_shell.hpp"
 #include "crystal_stylesheet.hpp"
 #include "crystal_boot_screen.hpp"
@@ -68,14 +80,25 @@ static void log_restart_clock()
              crystal_time_is_ready());
 }
 
+#if !CONFIG_CRYSTAL_MODE_KIOSK
 static CrystalApp *make_dev_tester_app() { return new DevTesterApp(); }
+#endif
+#if !CONFIG_CRYSTAL_MODE_KIOSK || defined(CRYSTAL_KIOSK_APP_CLOCK)
 static CrystalApp *make_clock_app() { return new ClockApp(); }
+#endif
+#if !CONFIG_CRYSTAL_MODE_KIOSK || defined(CRYSTAL_KIOSK_APP_WEATHER)
 static CrystalApp *make_weather_app() { return new WeatherApp(); }
+#endif
+#if !CONFIG_CRYSTAL_MODE_KIOSK || defined(CRYSTAL_KIOSK_APP_CALCULATOR)
 static CrystalApp *make_calculator_app() { return new CalculatorApp(); }
+#endif
 #if CONFIG_IDF_TARGET_ESP32P4
+#if !CONFIG_CRYSTAL_MODE_KIOSK || defined(CRYSTAL_KIOSK_APP_VIDEO)
 static CrystalApp *make_video_app() { return new VideoApp(); }
 #endif
+#endif
 
+#if !CONFIG_CRYSTAL_MODE_KIOSK
 static CrystalApp *make_package_app(const CrystalPackageManifest &manifest)
 {
     // Phase 14 native apps are curated firmware factories. Packages cannot
@@ -93,13 +116,22 @@ static CrystalApp *make_package_app(const CrystalPackageManifest &manifest)
     if (manifest.runtime == "lua") return new ScriptApp(manifest);
     return nullptr;
 }
+#endif
 
 static const CrystalAppEntry kApps[] = {
+#if !CONFIG_CRYSTAL_MODE_KIOSK
     {"dev_tester", make_dev_tester_app, true, 0},
+#endif
+#if !CONFIG_CRYSTAL_MODE_KIOSK || defined(CRYSTAL_KIOSK_APP_CLOCK)
     {"clock", make_clock_app, true, 2},
+#endif
+#if !CONFIG_CRYSTAL_MODE_KIOSK || defined(CRYSTAL_KIOSK_APP_WEATHER)
     {"weather", make_weather_app, true, 3},
+#endif
+#if !CONFIG_CRYSTAL_MODE_KIOSK || defined(CRYSTAL_KIOSK_APP_CALCULATOR)
     {"calculator", make_calculator_app, true, 4},
-#if CONFIG_IDF_TARGET_ESP32P4
+#endif
+#if CONFIG_IDF_TARGET_ESP32P4 && (!CONFIG_CRYSTAL_MODE_KIOSK || defined(CRYSTAL_KIOSK_APP_VIDEO))
     {"video", make_video_app, true, 6},
 #endif
 };
@@ -184,6 +216,11 @@ static void my_rounder_cb(lv_disp_drv_t *disp_drv, lv_area_t *area)
 
 extern "C" void app_main(void)
 {
+#if CONFIG_CRYSTAL_MODE_KIOSK
+    ESP_LOGW(TAG, "Deployment profile: Kiosk (experimental; fixed app and initial lockdown guards enabled)");
+#else
+    ESP_LOGI(TAG, "Deployment profile: Personal");
+#endif
     s_boot_start_us = esp_timer_get_time();
     crystal_memory_init();
     require_boot_step(crystal_crypto_init(), "Failed to initialize cryptography");
@@ -241,6 +278,7 @@ extern "C" void app_main(void)
     crystal_boot_screen_update("Verifying app trust...", 20);
     require_boot_step(crystal_signature_init(), "Failed to initialize package signature trust store");
     crystal_app_set_log_hook(crystal_control_log_line);
+#if !CONFIG_CRYSTAL_MODE_KIOSK
     crystal_registry_set_package_factory(make_package_app);
     crystal_boot_screen_update("Loading your apps...", 35);
     std::string package_error;
@@ -256,6 +294,9 @@ extern "C" void app_main(void)
     } else {
         ESP_LOGI(TAG, "LittleFS mounted at /littlefs; package storage ready (%zu packages)", crystal_packages().size());
     }
+#else
+    ESP_LOGI(TAG, "Kiosk startup ignores writable package catalog and persisted launcher state");
+#endif
     require_boot_step(bsp_display_lock(0), "Failed to lock display for UI initialization");
     s_boot_display_locked = true;
     crystal_boot_screen_update("Preparing Crystal OS...", 55);
@@ -350,14 +391,32 @@ extern "C" void app_main(void)
     }
 
     crystal_boot_screen_update("Restoring your workspace...", 85);
+#if CONFIG_CRYSTAL_MODE_KIOSK
+    const CrystalAppEntry *kiosk_app = nullptr;
+    for (const CrystalAppEntry &entry : kApps) {
+        if (strcmp(entry.id, CONFIG_CRYSTAL_KIOSK_APP) == 0 && entry.origin == CRYSTAL_ORIGIN_BUILTIN) {
+            kiosk_app = &entry;
+            break;
+        }
+    }
+    require_boot_step(kiosk_app != nullptr, "Configured kiosk application has no firmware factory");
+    ESP_LOGI(TAG, "Starting fixed kiosk application: %s", kiosk_app->id);
+    require_boot_step(crystal_registry_install(phone, kiosk_app, 1),
+                      "Failed to install configured kiosk application");
+#else
     require_boot_step(
         crystal_registry_install(phone, kApps, sizeof(kApps) / sizeof(kApps[0])),
         "Failed to install app registry"
     );
+#endif
     require_boot_step(crystal_shell_init(phone), "Failed to start card shell");
+#if !CONFIG_CRYSTAL_MODE_KIOSK
     if (!crystal_control_usb_start()) {
         ESP_LOGW(TAG, "USB developer transport unavailable");
     }
+#else
+    ESP_LOGI(TAG, "USB package-install transport disabled in kiosk mode");
+#endif
 #ifdef CRYSTAL_PHASE14_DEVICE_TEST
     (void)crystal_phase14_device_test_start(phone, phase14_package_start,
         static_cast<size_t>(phase14_package_end - phase14_package_start),

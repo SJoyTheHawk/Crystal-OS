@@ -265,6 +265,73 @@ int main() {
 }
 '''
 
+KIOSK_CHECK = r'''
+#include <cassert>
+#include <cstring>
+#include <map>
+#include <string>
+#include <vector>
+#include "crystal_registry.hpp"
+#include "crystal_hal.hpp"
+#include "esp_brookesia.hpp"
+
+int CrystalApp::live = 0;
+static CrystalHal test_hal{};
+CrystalHal &hal() { return test_hal; }
+
+class Storage final : public IStorage {
+public:
+    std::map<std::string, std::vector<uint8_t>> blobs;
+    bool get(const char *key, void *value, size_t *length) override {
+        auto it = blobs.find(key);
+        if (it == blobs.end() || *length < it->second.size()) return false;
+        *length = it->second.size();
+        if (*length) std::memcpy(value, it->second.data(), *length);
+        return true;
+    }
+    bool set(const char *key, const void *value, size_t length) override {
+        const auto *bytes = static_cast<const uint8_t *>(value);
+        blobs[key] = std::vector<uint8_t>(bytes, bytes + length);
+        return true;
+    }
+    bool erase(const char *key) override { return blobs.erase(key) != 0; }
+};
+
+static CrystalApp *make_app() { return new CrystalApp; }
+static const CrystalAppEntry personal_apps[] = {
+    {"clock", make_app, true, 2}, {"weather", make_app, true, 3},
+};
+
+int main() {
+    Storage storage;
+    test_hal.storage = &storage;
+    ESP_Brookesia_Phone phone;
+    // A kiosk build refuses to install a multi-app catalog.
+    assert(!crystal_registry_install(&phone, personal_apps, 2));
+    assert(crystal_registry_installed_count() == 0);
+
+    // Persisted Personal-mode state must not disable or reorder the fixed app.
+    assert(crystal_registry_set_enabled("clock", false));
+    assert(crystal_registry_set_slot("clock", 77));
+    assert(crystal_registry_install(&phone, personal_apps, 1));
+    assert(crystal_registry_installed_count() == 1);
+    assert(std::strcmp(crystal_registry_installed_id(0), "clock") == 0);
+    assert(crystal_registry_installed_app(0) == phone.apps[0]);
+    assert(crystal_registry_catalog_count() == 1);
+    assert(crystal_registry_catalog_entry(1) == nullptr);
+    assert(!crystal_registry_enabled("clock", true)); // stored value remains, but did not gate install
+    assert(crystal_registry_slot("clock", 0) == 77);  // stored value remains, but did not reorder install
+
+    const CrystalAppEntry package_entry[] = {{"package", make_app, true, 0, CRYSTAL_ORIGIN_PACKAGE}};
+    assert(!crystal_registry_install(&phone, package_entry, 1));
+    assert(crystal_registry_installed_count() == 1);
+    assert(!crystal_registry_apply_changes());
+    assert(crystal_registry_installed_count() == 1);
+    assert(CrystalApp::live == 1);
+    std::puts("PASS: kiosk registry installs only one firmware app and ignores persisted Personal ordering/enabled state");
+}
+'''
+
 
 def main():
     with tempfile.TemporaryDirectory(prefix="crystal-registry-") as directory:
@@ -285,6 +352,21 @@ def main():
             str(temp / "check.cpp"), "-o", str(temp / "check"),
         ], check=True)
         subprocess.run([str(temp / "check")], check=True)
+        (temp / "check-kiosk.cpp").write_text(KIOSK_CHECK)
+        subprocess.run([
+            *shlex.split(os.environ.get("CXX", "c++")),
+            "-std=c++17", "-Wall", "-Wextra", "-Werror",
+            "-DCONFIG_CRYSTAL_MODE_KIOSK=1",
+            "-I", str(temp),
+            "-I", str(ROOT / "components/crystal_registry/include"),
+            "-I", str(ROOT / "components/crystal_hal/include"),
+            str(ROOT / "components/crystal_registry/src/crystal_registry.cpp"),
+            str(ROOT / "components/crystal_package/src/crystal_resources.cpp"),
+            str(ROOT / "sim/screenshots/package_stubs.cpp"),
+            "-I", str(ROOT / "components/crystal_package/include"),
+            str(temp / "check-kiosk.cpp"), "-o", str(temp / "check-kiosk"),
+        ], check=True)
+        subprocess.run([str(temp / "check-kiosk")], check=True)
 
 
 if __name__ == "__main__":

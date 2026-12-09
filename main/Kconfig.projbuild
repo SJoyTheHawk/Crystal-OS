@@ -1,0 +1,30 @@
+menu "Crystal OS Deployment"
+
+choice CRYSTAL_DEPLOYMENT_MODE
+    prompt "Deployment profile"
+    default CRYSTAL_MODE_PERSONAL
+    help
+        Select the intended deployment profile for this firmware build.
+
+config CRYSTAL_MODE_PERSONAL
+    bool "Personal (multi-app device)"
+
+config CRYSTAL_MODE_KIOSK
+    bool "Kiosk (fixed-app appliance; experimental)"
+    help
+        The kiosk profile fixes one firmware app and enables initial shell and
+        control-service guards. Device input, service security, recovery, and
+        release qualification are incomplete. Do not deploy it.
+
+endchoice
+
+config CRYSTAL_KIOSK_APP
+    string "Kiosk application ID"
+    depends on CRYSTAL_MODE_KIOSK
+    default "clock"
+    help
+        Stable ID of the intended kiosk application. The build validates this
+        against the firmware-owned app list and starts only that app. This
+        experimental profile is not yet qualified for deployment.
+
+endmenu

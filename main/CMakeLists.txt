@@ -4,16 +4,56 @@ set(CRYSTAL_LVGL_PORT_COMPONENT esp_lvgl_port)
 if(IDF_TARGET STREQUAL "esp32p4")
     set(CRYSTAL_BOARD_COMPONENT crystal_board_p4)
     set(CRYSTAL_LVGL_PORT_COMPONENT)
-    set(CRYSTAL_P4_APP_COMPONENTS video_app)
+endif()
+
+if(CONFIG_CRYSTAL_MODE_KIOSK)
+    if(CRYSTAL_PHASE14_DEVICE_TEST)
+        message(FATAL_ERROR "The Phase 14 developer test cannot be enabled in the Kiosk profile")
+    endif()
+    if(CONFIG_CRYSTAL_KIOSK_APP STREQUAL "clock")
+        set(CRYSTAL_SELECTED_APP_COMPONENT clock_app)
+        set(CRYSTAL_SELECTED_APP_DEFINE CRYSTAL_KIOSK_APP_CLOCK=1)
+    elseif(CONFIG_CRYSTAL_KIOSK_APP STREQUAL "weather")
+        set(CRYSTAL_SELECTED_APP_COMPONENT weather_app)
+        set(CRYSTAL_SELECTED_APP_DEFINE CRYSTAL_KIOSK_APP_WEATHER=1)
+    elseif(CONFIG_CRYSTAL_KIOSK_APP STREQUAL "calculator")
+        set(CRYSTAL_SELECTED_APP_COMPONENT calculator_app)
+        set(CRYSTAL_SELECTED_APP_DEFINE CRYSTAL_KIOSK_APP_CALCULATOR=1)
+    elseif(CONFIG_CRYSTAL_KIOSK_APP STREQUAL "video" AND IDF_TARGET STREQUAL "esp32p4")
+        set(CRYSTAL_SELECTED_APP_COMPONENT video_app)
+        set(CRYSTAL_SELECTED_APP_DEFINE CRYSTAL_KIOSK_APP_VIDEO=1)
+    else()
+        set(CRYSTAL_KIOSK_APP_IDS clock weather calculator)
+        if(IDF_TARGET STREQUAL "esp32p4")
+            list(APPEND CRYSTAL_KIOSK_APP_IDS video)
+        endif()
+        message(FATAL_ERROR
+            "Unsupported CRYSTAL_KIOSK_APP='${CONFIG_CRYSTAL_KIOSK_APP}' for ${IDF_TARGET}. "
+            "Allowed IDs: ${CRYSTAL_KIOSK_APP_IDS}")
+    endif()
+    set(CRYSTAL_APP_COMPONENTS ${CRYSTAL_SELECTED_APP_COMPONENT})
+    message(WARNING
+        "Kiosk profile is experimental: '${CONFIG_CRYSTAL_KIOSK_APP}' is fixed at build time and "
+        "basic shell/control guards are enabled, but kiosk behavior and recovery are not fully "
+        "qualified. Do not deploy it.")
+else()
+    set(CRYSTAL_APP_COMPONENTS dev_tester clock_app weather_app calculator_app)
+    set(CRYSTAL_PERSONAL_RUNTIME_COMPONENTS crystal_declarative crystal_script)
+    if(IDF_TARGET STREQUAL "esp32p4")
+        list(APPEND CRYSTAL_APP_COMPONENTS video_app)
+    endif()
 endif()
 
 idf_component_register(
     SRCS "main.cpp" "crystal_memory.c" "crystal_version.c" "crystal_crash.c" "crystal_update.c" "crystal_update_manifest.c"
     INCLUDE_DIRS "."
-    REQUIRES ${CRYSTAL_P4_APP_COMPONENTS} dev_tester clock_app weather_app calculator_app crystal_hal crystal_core crystal_app crystal_registry crystal_package crystal_signature crystal_control crystal_declarative crystal_script crystal_shell esp-brookesia ${CRYSTAL_LVGL_PORT_COMPONENT} ${CRYSTAL_BOARD_COMPONENT} crystal_wifi_diagnostics nvs_flash esp_timer espcoredump esp_https_ota app_update mbedtls
+    REQUIRES ${CRYSTAL_APP_COMPONENTS} ${CRYSTAL_PERSONAL_RUNTIME_COMPONENTS} crystal_hal crystal_core crystal_app crystal_registry crystal_package crystal_signature crystal_control crystal_shell esp-brookesia ${CRYSTAL_LVGL_PORT_COMPONENT} ${CRYSTAL_BOARD_COMPONENT} crystal_wifi_diagnostics nvs_flash esp_timer espcoredump esp_https_ota app_update mbedtls
 )
 
 target_compile_options(${COMPONENT_LIB} PUBLIC -Wno-missing-field-initializers)
+if(CRYSTAL_SELECTED_APP_DEFINE)
+    target_compile_definitions(${COMPONENT_LIB} PRIVATE ${CRYSTAL_SELECTED_APP_DEFINE})
+endif()
 
 if(CRYSTAL_WIFI_DIAGNOSTICS)
     if(NOT IDF_TARGET STREQUAL "esp32p4")

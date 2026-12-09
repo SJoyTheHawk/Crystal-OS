@@ -340,8 +340,15 @@ bool CrystalApp::back()
 
 bool CrystalApp::onBack()
 {
+#if CONFIG_CRYSTAL_MODE_KIOSK
+    // Closing the only foreground app would reveal Brookesia's launcher.
+    // Kiosk apps must implement any in-app Back navigation in their own UI.
+    ESP_LOGD(TAG, "%s ignored system Back in kiosk mode", app_name_.c_str());
+    return true;
+#else
     if (s_shell_back_hook != nullptr && s_shell_back_hook()) return true;
     return notifyCoreClosed();
+#endif
 }
 
 bool CrystalApp::is_active() const
