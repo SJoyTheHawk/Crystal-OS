@@ -56,6 +56,7 @@ def main():
     brookesia = ROOT / 'components/esp-brookesia/src'
     capture = ROOT / 'sim/screenshots'
     sources = [ROOT / 'components/crystal_app/src/crystal_app.cpp', ROOT / 'sim/crystal_hal_mock.cpp',
+               ROOT / 'components/crystal_app/src/crystal_buttons.cpp',
                ROOT / 'components/crystal_package/src/crystal_resources.cpp',
                ROOT / 'components/crystal_shell/src/crystal_stylesheet.cpp',
                ROOT / 'components/crystal_shell/src/crystal_page_transition.cpp',

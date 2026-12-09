@@ -1011,6 +1011,7 @@ bool create_quick_settings()
         crystal_power_set_auto_dim(on);
     }, LV_EVENT_CLICKED, nullptr);
     s_quick_settings_open = true;
+    crystal_app_cancel_button_focus();
     return true;
 }
 
@@ -1888,6 +1889,7 @@ bool begin_card_transition(const ESP_Brookesia_GestureInfo_t &info)
     lv_obj_update_layout(incoming_card);
 
     s_card_transition.phase = CardTransitionPhase::Dragging;
+    crystal_app_cancel_button_focus();
     s_card_transition.root = root;
     s_card_transition.incoming_card = incoming_card;
     s_card_transition.identity_icon = identity_icon;
@@ -2166,6 +2168,24 @@ void on_gesture_release(lv_event_t *event)
 }
 }
 
+static void app_button_timer(lv_timer_t *)
+{
+    // The keyboard still belongs to its app. System pages, modals and card
+    // transitions take input focus away from the covered app. The restart
+    // countdown is visual only and must not swallow ordinary short presses.
+    CrystalApp *foreground = nullptr;
+    if (s_phone && !s_switching && !s_modal_open && !s_quick_settings_open &&
+        !s_system_page_depth && s_card_transition.phase == CardTransitionPhase::Idle &&
+        !crystal_boot_screen_active()) {
+        auto *active = s_phone->getManager().getActiveApp();
+        for (size_t i = 0; i < crystal_registry_installed_count(); ++i) {
+            auto *app = crystal_registry_installed_app(i);
+            if (app == active) { foreground = app; break; }
+        }
+    }
+    crystal_app_dispatch_buttons(foreground);
+}
+
 bool crystal_shell_init(ESP_Brookesia_Phone *phone)
 {
     if (phone == nullptr || crystal_registry_installed_count() == 0) {
@@ -2180,6 +2200,12 @@ bool crystal_shell_init(ESP_Brookesia_Phone *phone)
 
     s_phone = phone;
     s_gesture = gesture;
+    crystal_app_set_button_backend({crystal_hal_button_available, crystal_hal_button_state,
+        crystal_hal_button_poll, crystal_hal_button_set_epoch, crystal_hal_button_now_ms});
+    if (!lv_timer_create(app_button_timer, 10, nullptr)) {
+        ESP_LOGE(TAG, "Could not create app button dispatch timer");
+        return false;
+    }
     crystal_ui_metrics_start(lv_disp_get_default());
     crystal_registry_set_removed_hook(on_installed_app_removed);
     crystal_app_set_shell_back_hook(shell_consume_back);
@@ -4386,17 +4412,26 @@ void crystal_shell_network_event()
 // has to be released here instead.
 void crystal_shell_front_layer_changed()
 {
+    crystal_app_cancel_button_focus();
     crystal_keyboard_hide();
 }
 
 CrystalGestureOwner crystal_shell_gesture_owner() { return s_gesture_owner; }
-void crystal_shell_set_quick_settings_open(bool open) { s_quick_settings_open = open; }
+void crystal_shell_set_quick_settings_open(bool open)
+{
+    s_quick_settings_open = open;
+    if (open) crystal_app_cancel_button_focus();
+}
 void crystal_shell_set_keyboard_open(bool open)
 {
     s_keyboard_open = open;
     update_home_pill();
 }
-void crystal_shell_set_modal_open(bool open) { s_modal_open = open; }
+void crystal_shell_set_modal_open(bool open)
+{
+    s_modal_open = open;
+    if (open) crystal_app_cancel_button_focus();
+}
 
 void crystal_shell_ota_event()
 {

@@ -7,6 +7,7 @@
 
 #include "esp_brookesia.hpp"
 #include "crystal_resources.hpp"
+#include "crystal_buttons.hpp"
 
 // Returns true when the shell dismissed a layer of its own and the app should
 // stay open. crystal_app cannot call crystal_shell directly because the shell
@@ -58,6 +59,7 @@ public:
     const CrystalState &state() const { return state_; }
     CrystalResources &resources() { return resources_; }
     const CrystalResources &resources() const { return resources_; }
+    CrystalButtons &buttons() { return buttons_; }
     // Bind only before install/launch. Builtin namespaces remain compatible.
     bool bindPackage(const char *id, size_t memory_bytes, unsigned workers);
     const std::string &packageId() const { return package_id_; }
@@ -103,6 +105,7 @@ private:
     std::string app_name_;
     CrystalState state_;
     CrystalResources resources_;
+    CrystalButtons buttons_;
     std::string package_id_;
     LifecycleState lifecycle_state_ = LifecycleState::Destroyed;
     uint32_t startup_budget_ms_ = 80;

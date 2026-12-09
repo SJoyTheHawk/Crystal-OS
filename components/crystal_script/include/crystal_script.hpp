@@ -46,6 +46,7 @@ private:
         CrystalUI::Handle handle = 0;
         const char *message = nullptr;
         const HttpResult *response = nullptr;
+        const CrystalButtonEvent *button = nullptr;
         bool required = false;
     };
     static int protected_invoke(lua_State *state);
@@ -139,6 +140,13 @@ private:
     void clear_net_subscription();
     static int service_location_get(lua_State *state);
     static int service_system_info(lua_State *state);
+    static int button_list(lua_State *state);
+    static int button_state(lua_State *state);
+    static int button_on(lua_State *state);
+    static int button_off(lua_State *state);
+    static void button_event(const CrystalButtonEvent &event, void *context);
+    void clear_button_subscriptions();
+    size_t button_callback_count() const;
     static int http_fetch(lua_State *state);
     static int http_cancel(lua_State *state);
     static void http_dispatch(lv_timer_t *timer);
@@ -202,6 +210,8 @@ private:
     std::map<uint32_t, int> request_callbacks_;
     std::set<uint32_t> active_requests_;
     std::list<std::unique_ptr<CallbackRef>> callbacks_;
+    struct ButtonCallback { ScriptApp *app = nullptr; uint32_t id = 0; int ref = LUA_NOREF; };
+    std::array<ButtonCallback, CrystalButtons::kMaxListeners> button_callbacks_{};
     std::map<std::pair<uint32_t, std::string>, CallbackRef *> event_callbacks_;
     std::unique_ptr<Image> launcher_image_;
     std::vector<std::unique_ptr<Image>> images_;

@@ -278,6 +278,7 @@ def main():
             "-I", str(temp), "-I", str(ROOT / "components/crystal_app/include"),
             "-I", str(ROOT / "components/crystal_hal/include"),
             str(ROOT / "components/crystal_app/src/crystal_app.cpp"),
+            str(ROOT / "components/crystal_app/src/crystal_buttons.cpp"),
             str(ROOT / "components/crystal_package/src/crystal_resources.cpp"),
             str(ROOT / "sim/screenshots/package_stubs.cpp"),
             "-I", str(ROOT / "components/crystal_package/include"),

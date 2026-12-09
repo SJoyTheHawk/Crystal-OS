@@ -11,7 +11,7 @@ cd "/Users/szemy/Workspace/ESP32 Crystal OS"
 ```
 
 The project targets the Waveshare ESP32-S3-Touch-LCD-4B and is configured for
-ESP-IDF 6.1, 16 MB flash, octal PSRAM, a custom `partitions.csv`, and a 2 Mbps
+ESP-IDF 6.1.1, 16 MB flash, octal PSRAM, a custom `partitions.csv`, and a 2 Mbps
 console. Replace `/dev/cu.usbmodem101` with the port assigned to your board.
 
 ## 1. Activate ESP-IDF
@@ -19,7 +19,7 @@ console. Replace `/dev/cu.usbmodem101` with the port assigned to your board.
 Run this once in every new terminal session:
 
 ```bash
-source /Users/szemy/.espressif/v6.1/esp-idf/export.sh
+source /Users/szemy/.espressif/v6.1.1/esp-idf/export.sh
 idf.py --version
 ```
 
@@ -255,7 +255,7 @@ project(crystal_os VERSION 0.12.8)
 Build and flash the baseline containing the latest Phase 12.9 fixes:
 
 ```bash
-source /Users/szemy/.espressif/v6.1/esp-idf/export.sh
+source /Users/szemy/.espressif/v6.1.1/esp-idf/export.sh
 ./scripts/build_dev.sh
 idf.py -p /dev/cu.usbmodem101 flash monitor -b 2000000
 ```
@@ -353,7 +353,7 @@ For OTA watchdog diagnostics, see the
 ## Quick reference
 
 ```bash
-source /Users/szemy/.espressif/v6.1/esp-idf/export.sh
+source /Users/szemy/.espressif/v6.1.1/esp-idf/export.sh
 cd "/Users/szemy/Workspace/ESP32 Crystal OS"
 idf.py set-target esp32s3       # fresh checkout only
 idf.py build                    # compile

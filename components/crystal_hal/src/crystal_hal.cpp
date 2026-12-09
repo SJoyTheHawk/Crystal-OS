@@ -5,6 +5,7 @@
 #include "crystal_hal.hpp"
 #include "crystal_brightness_policy.hpp"
 #include "crystal_restart_hold.hpp"
+#include "crystal_button_stream.hpp"
 #include "crystal_network.h"
 #include "crystal_ethernet.hpp"
 
@@ -75,7 +76,11 @@ constexpr size_t kWifiMaxNetworks = 20;
 #if CONFIG_IDF_TARGET_ESP32P4
 constexpr gpio_num_t kResetButtonGpio = GPIO_NUM_2;
 constexpr uint32_t kResetPollMs = 10;
+constexpr gpio_num_t kP3ButtonGpios[] = {GPIO_NUM_2, GPIO_NUM_3, GPIO_NUM_4, GPIO_NUM_5, GPIO_NUM_21};
 std::atomic<int32_t> s_restart_hold_remaining{CrystalRestartHold::kInactive};
+CrystalButtonStream s_button_stream;
+std::atomic<bool> s_button_available{false};
+std::atomic<uint32_t> s_button_epoch{0};
 #else
 // Preserve the S3's existing active-low BOOT button behavior.
 constexpr gpio_num_t kResetButtonGpio = GPIO_NUM_0;
@@ -1185,9 +1190,14 @@ void reset_button_task(void *)
     CrystalRestartHold hold;
     int32_t previous = CrystalRestartHold::kInactive;
     for (;;) {
-        const int32_t remaining = hold.sample(gpio_get_level(kResetButtonGpio) == 0,
-            static_cast<uint32_t>(esp_timer_get_time() / 1000));
+        const bool level = gpio_get_level(kResetButtonGpio) != 0;
+        const uint32_t now = crystal_hal_button_now_ms();
+        const int32_t remaining = hold.sample(!level, now);
         s_restart_hold_remaining.store(remaining);
+        for (gpio_num_t gpio : kP3ButtonGpios) {
+            s_button_stream.sample(static_cast<CrystalButtonId>(gpio), gpio_get_level(gpio) != 0,
+                now, s_button_epoch.load(), gpio == kResetButtonGpio && remaining == 0);
+        }
         if (previous < 0 && remaining >= 0) {
             ESP_LOGI(TAG, "GPIO2 restart hold started; release to cancel");
             if (s_button_callback != nullptr) s_button_callback();
@@ -1241,7 +1251,12 @@ void reset_button_task(void *)
 void start_reset_button()
 {
     gpio_config_t config = {};
+    config.pin_bit_mask = 0;
+#if CONFIG_IDF_TARGET_ESP32P4
+    for (gpio_num_t gpio : kP3ButtonGpios) config.pin_bit_mask |= 1ULL << gpio;
+#else
     config.pin_bit_mask = 1ULL << kResetButtonGpio;
+#endif
     config.mode = GPIO_MODE_INPUT;
     config.pull_up_en = GPIO_PULLUP_ENABLE;
     config.pull_down_en = GPIO_PULLDOWN_DISABLE;
@@ -1257,6 +1272,9 @@ void start_reset_button()
         ESP_LOGE(TAG, "reset button task creation failed");
         return;
     }
+#if CONFIG_IDF_TARGET_ESP32P4
+    s_button_available.store(true);
+#endif
     ESP_LOGI(TAG, "reset button ready on GPIO%d, hold %ums to reboot",
              (int)kResetButtonGpio, (unsigned)kResetHoldMs);
 }
@@ -1491,6 +1509,43 @@ int32_t crystal_hal_restart_hold_remaining_ms()
     return CrystalRestartHold::kInactive;
 #endif
 }
+
+bool crystal_hal_button_available(CrystalButtonId button)
+{
+#if CONFIG_IDF_TARGET_ESP32P4
+    for (gpio_num_t gpio : kP3ButtonGpios)
+        if (button == static_cast<CrystalButtonId>(gpio)) return s_button_available.load();
+    return false;
+#else
+    (void)button; return false;
+#endif
+}
+bool crystal_hal_button_state(CrystalButtonId button, CrystalButtonState *out)
+{
+    if (!out || !crystal_hal_button_available(button)) return false;
+#if CONFIG_IDF_TARGET_ESP32P4
+    *out = s_button_stream.state(button); return true;
+#else
+    return false;
+#endif
+}
+bool crystal_hal_button_poll(CrystalButtonEvent *out)
+{
+#if CONFIG_IDF_TARGET_ESP32P4
+    return s_button_stream.poll(out);
+#else
+    (void)out; return false;
+#endif
+}
+void crystal_hal_button_set_epoch(uint32_t epoch)
+{
+#if CONFIG_IDF_TARGET_ESP32P4
+    s_button_epoch.store(epoch);
+#else
+    (void)epoch;
+#endif
+}
+uint32_t crystal_hal_button_now_ms() { return static_cast<uint32_t>(esp_timer_get_time() / 1000); }
 
 void crystal_hal_timer_alarm()
 {

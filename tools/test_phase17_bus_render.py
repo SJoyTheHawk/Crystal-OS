@@ -29,11 +29,22 @@ PREFIX = r'''
 #include <fstream>
 #include <sstream>
 #include "crystal_ui.hpp"
+#include "crystal_button.hpp"
 extern "C" {
 #include "lua.h"
 #include "lauxlib.h"
 #include "lualib.h"
 #include "cJSON.h"
+}
+static const char *lua_button_name(CrystalButtonId id) {
+    switch (id) {
+    case CrystalButtonId::Gpio2: return "gpio2";
+    case CrystalButtonId::Gpio3: return "gpio3";
+    case CrystalButtonId::Gpio4: return "gpio4";
+    case CrystalButtonId::Gpio5: return "gpio5";
+    case CrystalButtonId::Gpio21: return "gpio21";
+    }
+    return "unknown";
 }
 static std::string asset_root;
 constexpr size_t kMaxFileBytes=64*1024;
@@ -86,7 +97,7 @@ public:
     static void instruction_hook(lua_State*,lua_Debug*);
     void *arena_allocate(size_t); void arena_release(void*);
     struct HttpResult {uint32_t id=0; int status=0; std::string body;};
-    struct Invocation {ScriptApp *app; const char *hook=nullptr; int ref=LUA_NOREF; CrystalUI::Handle handle=0; const char *message=nullptr; const HttpResult *response=nullptr; bool required=false;};
+    struct Invocation {ScriptApp *app; const char *hook=nullptr; int ref=LUA_NOREF; CrystalUI::Handle handle=0; const char *message=nullptr; const HttpResult *response=nullptr; const CrystalButtonEvent *button=nullptr; bool required=false;};
     static int protected_invoke(lua_State*);
     bool invoke(Invocation &);
     bool execute(const char*,bool=false);
@@ -98,6 +109,7 @@ public:
     std::map<std::pair<uint32_t,std::string>,CallbackRef*> event_callbacks_;
     static ScriptApp *self(lua_State *L) { return static_cast<ScriptApp*>(lua_touserdata(L,lua_upvalueindex(1))); }
     CallbackRef *make_callback(int);
+    size_t button_callback_count() const { return 0; }
     static void ui_event(CrystalUI::Handle,void*);
     bool call_ref(int,CrystalUI::Handle,const char * = nullptr);
     cJSON *lua_to_json(int,unsigned=0,unsigned * = nullptr);
@@ -579,7 +591,7 @@ add_subdirectory("{ROOT}/managed_components/lvgl__lvgl" lvgl)
 add_executable(check check.cpp {quoted})
 target_include_directories(check PRIVATE "{lua}/lua" "{lua}/include"
  "{ROOT}/managed_components/espressif__cjson/cJSON" "{ROOT}/components/crystal_app/include"
- "{ROOT}/components/crystal_package/include")
+ "{ROOT}/components/crystal_package/include" "{ROOT}/components/crystal_hal/include")
 target_compile_definitions(check PRIVATE LUA_USE_POSIX)
 target_link_libraries(check PRIVATE lvgl)
 ''')

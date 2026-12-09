@@ -74,6 +74,16 @@ production home-pill callbacks: debounce, cancellation, monotonic timing,
 keyboard restoration and restart ordering under ASan/UBSan. See
 [GPIO2 wiring and device checks](../docs/hardware/esp32-p4/GPIO2_RESTART_BUTTON.md).
 
+## App button listener checks
+
+Run `python3 tools/test_buttons.py` for production recognizer, bounded queue,
+foreground routing and app lifecycle checks under ASan/UBSan. Run
+`python3 tools/test_button_bindings.py` for production Lua registration,
+payloads, cancellation, removal, quotas, error cleanup and 32-bit timestamps.
+These use controlled GPIO/time inputs and do not flash hardware. See the
+[button API](../APPLICATION_ABI.md#physical-buttons) and
+[pending device checks](../docs/hardware/esp32-p4/GPIO2_RESTART_BUTTON.md).
+
 ## USB recovery
 
 The recovery tool uses the ESP-IDF build metadata in `build/flasher_args.json`,

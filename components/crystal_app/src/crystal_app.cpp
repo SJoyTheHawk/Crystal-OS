@@ -226,6 +226,7 @@ bool CrystalApp::init()
 
 bool CrystalApp::deinit()
 {
+    buttons_.end();
     lifecycle_state_ = LifecycleState::Destroyed;
     return true;
 }
@@ -247,6 +248,7 @@ bool CrystalApp::run()
     ESP_LOGI(TAG, "%s lifecycle: onCreate", app_name_.c_str());
     control_log(package_id_.empty() ? app_name_.c_str() : package_id_.c_str(), "onCreate");
     const uint32_t start = lv_tick_get();
+    buttons_.begin();
     const bool ok = onCreate();
     const uint32_t elapsed = lv_tick_elaps(start);
     if (elapsed > startup_budget_ms_) {
@@ -255,7 +257,9 @@ bool CrystalApp::run()
     }
     if (ok) {
         lifecycle_state_ = LifecycleState::Created;
+        buttons_.resume();
     } else {
+        buttons_.end();
         (void)onDestroy();
         lifecycle_state_ = LifecycleState::Destroyed;
         if (s_cleanup_hook) s_cleanup_hook(this);
@@ -270,6 +274,7 @@ bool CrystalApp::pause()
         return true;
     }
     assert(is_active());
+    buttons_.pause();
     ESP_LOGI(TAG, "%s lifecycle: onPause", app_name_.c_str());
     control_log(package_id_.empty() ? app_name_.c_str() : package_id_.c_str(), "onPause");
     if (!onPause()) {
@@ -293,6 +298,7 @@ bool CrystalApp::resume()
     }
     if (ok) {
         lifecycle_state_ = LifecycleState::Resumed;
+        buttons_.resume();
     }
     return ok;
 }
@@ -304,6 +310,7 @@ bool CrystalApp::close()
     if (is_active() && lifecycle_state_ != LifecycleState::Paused) {
         (void)pause();
     }
+    buttons_.end();
     ESP_LOGI(TAG, "%s lifecycle: onDestroy", app_name_.c_str());
     control_log(package_id_.empty() ? app_name_.c_str() : package_id_.c_str(), "onDestroy");
     if (!onDestroy()) {

@@ -7,6 +7,7 @@
 #include <stddef.h>
 #include <stdint.h>
 #include <time.h>
+#include "crystal_button.hpp"
 
 struct IBrightness {
     virtual ~IBrightness() = default;
@@ -112,6 +113,13 @@ void crystal_hal_set_button_callback(crystal_hal_button_callback_t callback);
 // P4 GPIO2 hold snapshot: -1 idle/cancelled, 1..5000 remaining ms, 0 committed.
 // Thread safe. The LVGL shell hides the countdown before software restart.
 int32_t crystal_hal_restart_hold_remaining_ms();
+// Named-button transport. No application callbacks execute on the GPIO task.
+// v1 exposes Action on P4 GPIO2; other targets report unavailable.
+bool crystal_hal_button_available(CrystalButtonId button);
+bool crystal_hal_button_state(CrystalButtonId button, CrystalButtonState *out);
+bool crystal_hal_button_poll(CrystalButtonEvent *out);
+void crystal_hal_button_set_epoch(uint32_t epoch);
+uint32_t crystal_hal_button_now_ms();
 
 // Plays the short timer-expiry alert through the board speaker, if available.
 void crystal_hal_timer_alarm();

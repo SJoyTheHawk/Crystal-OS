@@ -33,6 +33,17 @@
 
 namespace {
 constexpr const char *TAG = "crystal_script";
+const char *lua_button_name(CrystalButtonId id)
+{
+    switch (id) {
+    case CrystalButtonId::Gpio2: return "gpio2";
+    case CrystalButtonId::Gpio3: return "gpio3";
+    case CrystalButtonId::Gpio4: return "gpio4";
+    case CrystalButtonId::Gpio5: return "gpio5";
+    case CrystalButtonId::Gpio21: return "gpio21";
+    }
+    return "unknown";
+}
 constexpr size_t kMaxSourceBytes = 64 * 1024;
 constexpr size_t kMaxStateBytes = 32 * 1024;
 constexpr size_t kMaxFileBytes = 64 * 1024;
@@ -444,6 +455,9 @@ void ScriptApp::install_api()
     static const luaL_Reg location_functions[] = {{"get", service_location_get}, {nullptr, nullptr}};
     static const luaL_Reg system_functions[] = {{"info", service_system_info}, {nullptr, nullptr}};
     static const luaL_Reg http_functions[] = {{"fetch", http_fetch}, {"cancel", http_cancel}, {nullptr, nullptr}};
+    static const luaL_Reg button_functions[] = {
+        {"list", button_list}, {"state", button_state}, {"on", button_on}, {"off", button_off}, {nullptr, nullptr}
+    };
 
     lua_newtable(lua_);
     push_module("ui", ui_functions);
@@ -469,6 +483,7 @@ void ScriptApp::install_api()
     push_module("location", location_functions);
     push_module("system", system_functions);
     push_module("http", http_functions);
+    push_module("buttons", button_functions);
     lua_setfield(lua_, -2, "service");
     lua_setglobal(lua_, "crystal");
 }
@@ -560,7 +575,22 @@ int ScriptApp::protected_invoke(lua_State *state)
             !(lua_isboolean(state, -1) && !lua_toboolean(state, -1)));
     } else {
         lua_rawgeti(state, LUA_REGISTRYINDEX, call->ref);
-        if (call->response) {
+        if (call->button) {
+            const auto &event = *call->button;
+            const char *names[] = {"press", "release", "click", "long_press", "rising", "falling", "change", "cancel"};
+            const char *reasons[] = {"none", "focus_lost", "restart", "overflow"};
+            lua_createtable(state, 0, 7);
+            lua_pushstring(state, lua_button_name(event.button)); lua_setfield(state, -2, "button");
+            lua_pushstring(state, names[static_cast<unsigned>(event.type)]); lua_setfield(state, -2, "type");
+            // Firmware Lua integers are signed 32-bit. Preserve millisecond
+            // precision with an explicitly documented 31-bit wrapping clock.
+            lua_pushinteger(state, event.timestamp_ms & 0x7fffffffU); lua_setfield(state, -2, "timestamp_ms");
+            lua_pushinteger(state, event.held_ms > INT32_MAX ? INT32_MAX : event.held_ms); lua_setfield(state, -2, "held_ms");
+            lua_pushinteger(state, event.level ? 1 : 0); lua_setfield(state, -2, "level");
+            lua_pushboolean(state, event.pressed); lua_setfield(state, -2, "pressed");
+            lua_pushstring(state, reasons[static_cast<unsigned>(event.reason)]); lua_setfield(state, -2, "reason");
+            lua_call(state, 1, 0);
+        } else if (call->response) {
             lua_pushinteger(state, call->response->id);
             lua_pushinteger(state, call->response->status);
             lua_pushlstring(state, call->response->body.data(), call->response->body.size());
@@ -610,6 +640,7 @@ bool ScriptApp::execute(const char *hook, bool required)
 void ScriptApp::runtime_error(const char *message)
 {
     runtime_failed_ = true; // Never re-enter a failed VM from timers or teardown hooks.
+    clear_button_subscriptions();
     const char *detail = message ? message : "Lua runtime error";
     ESP_LOGE(TAG, "%s: %s", manifest_.id.c_str(), detail);
     char toast[128];
@@ -693,6 +724,7 @@ bool ScriptApp::onDestroy()
     const size_t used_before_release = arena_used_;
     const size_t peak_before_release = arena_peak_;
     in_destroy_ = true;
+    clear_button_subscriptions();
     clear_time_subscription();
     clear_net_subscription();
     (void)execute("onDestroy");
@@ -734,7 +766,7 @@ bool ScriptApp::onDestroy()
 
 ScriptApp::CallbackRef *ScriptApp::make_callback(int index)
 {
-    if (!lua_ || !lua_isfunction(lua_, index) || callbacks_.size() >= kMaxCallbacks) return nullptr;
+    if (!lua_ || !lua_isfunction(lua_, index) || callbacks_.size() + button_callback_count() >= kMaxCallbacks) return nullptr;
     index = lua_absindex(lua_, index);
     lua_pushvalue(lua_, index);
     auto callback = std::make_unique<CallbackRef>();
@@ -1513,6 +1545,119 @@ int ScriptApp::fs_list(lua_State *state)
     closedir(dir); return 1;
 }
 
+size_t ScriptApp::button_callback_count() const
+{
+    size_t count = 0;
+    for (const auto &entry : button_callbacks_) if (entry.id) ++count;
+    return count;
+}
+
+void ScriptApp::clear_button_subscriptions()
+{
+    for (auto &entry : button_callbacks_) {
+        if (entry.id) (void)buttons().off(entry.id);
+        if (lua_ && entry.ref != LUA_NOREF) luaL_unref(lua_, LUA_REGISTRYINDEX, entry.ref);
+        entry = {};
+    }
+}
+
+namespace {
+bool lua_button_id(const char *name, size_t length, CrystalButtonId *out)
+{
+    struct Row { const char *name; CrystalButtonId id; };
+    static constexpr Row rows[] = {{"gpio2", CrystalButtonId::Gpio2}, {"gpio3", CrystalButtonId::Gpio3},
+        {"gpio4", CrystalButtonId::Gpio4}, {"gpio5", CrystalButtonId::Gpio5},
+        {"gpio21", CrystalButtonId::Gpio21}};
+    if (!name || !out) return false;
+    for (const auto &row : rows) if (strlen(row.name) == length && !memcmp(name, row.name, length)) {
+        *out = row.id; return true;
+    }
+    return false;
+}
+}
+
+int ScriptApp::button_list(lua_State *state)
+{
+    lua_newtable(state);
+    const CrystalButtonId ids[] = {CrystalButtonId::Gpio2, CrystalButtonId::Gpio3,
+        CrystalButtonId::Gpio4, CrystalButtonId::Gpio5, CrystalButtonId::Gpio21};
+    int index = 1;
+    for (auto id : ids) if (CrystalButtons::available(id)) {
+        lua_pushstring(state, lua_button_name(id)); lua_rawseti(state, -2, index++);
+    }
+    return 1;
+}
+
+int ScriptApp::button_state(lua_State *state)
+{
+    auto *app = self(state);
+    size_t length = 0;
+    const char *name = lua_type(state, 1) == LUA_TSTRING ? lua_tolstring(state, 1, &length) : nullptr;
+    CrystalButtonState snapshot;
+    CrystalButtonId id;
+    if (!app || !lua_button_id(name, length, &id) || !app->buttons().state(id, &snapshot)) { lua_pushnil(state); return 1; }
+    lua_createtable(state, 0, 3);
+    lua_pushboolean(state, snapshot.ready); lua_setfield(state, -2, "ready");
+    lua_pushboolean(state, snapshot.pressed); lua_setfield(state, -2, "pressed");
+    lua_pushinteger(state, snapshot.level ? 1 : 0); lua_setfield(state, -2, "level");
+    return 1;
+}
+
+int ScriptApp::button_on(lua_State *state)
+{
+    auto *app = self(state);
+    size_t name_length = 0, event_length = 0;
+    const char *name = lua_type(state, 1) == LUA_TSTRING ? lua_tolstring(state, 1, &name_length) : nullptr;
+    const char *event = lua_type(state, 2) == LUA_TSTRING ? lua_tolstring(state, 2, &event_length) : nullptr;
+    const char *names[] = {"press", "release", "click", "long_press", "rising", "falling", "change", "cancel"};
+    CrystalButtonMask mask = 0;
+    if (event) {
+        if (event_length == 3 && !memcmp(event, "all", 3)) mask = kCrystalButtonAllEvents;
+        for (unsigned i = 0; i < 8; ++i)
+            if (event_length == strlen(names[i]) && !memcmp(event, names[i], event_length))
+                mask = crystal_button_mask(static_cast<CrystalButtonEventType>(i));
+    }
+    CrystalButtonId id;
+    if (!app || app->in_destroy_ || app->runtime_failed_ || !lua_button_id(name, name_length, &id) || !mask || !lua_isfunction(state, 3) ||
+        app->callbacks_.size() + app->button_callback_count() >= kMaxCallbacks) {
+        lua_pushnil(state); return 1;
+    }
+    for (auto &entry : app->button_callbacks_) if (!entry.id) {
+        // Allocate the registry reference first. If Lua raises OOM, no native
+        // listener or partially populated slot has been published.
+        lua_pushvalue(state, 3);
+        const int ref = luaL_ref(state, LUA_REGISTRYINDEX);
+        const auto subscription = app->buttons().on(id, mask, button_event, &entry);
+        if (!subscription) { luaL_unref(state, LUA_REGISTRYINDEX, ref); break; }
+        entry = {app, subscription, ref};
+        lua_pushinteger(state, subscription); return 1;
+    }
+    lua_pushnil(state); return 1;
+}
+
+int ScriptApp::button_off(lua_State *state)
+{
+    auto *app = self(state);
+    const lua_Integer id = lua_isinteger(state, 1) ? lua_tointeger(state, 1) : 0;
+    if (app && id > 0 && static_cast<uint64_t>(id) <= UINT32_MAX) {
+        for (auto &entry : app->button_callbacks_) if (entry.id == static_cast<uint32_t>(id)) {
+            (void)app->buttons().off(entry.id);
+            luaL_unref(state, LUA_REGISTRYINDEX, entry.ref); entry = {};
+            lua_pushboolean(state, true); return 1;
+        }
+    }
+    lua_pushboolean(state, false); return 1;
+}
+
+void ScriptApp::button_event(const CrystalButtonEvent &event, void *context)
+{
+    const auto entry = *static_cast<ButtonCallback *>(context);
+    auto *app = entry.app;
+    if (!app || !entry.id || !app->lua_ || app->in_destroy_ || app->runtime_failed_) return;
+    Invocation call{app}; call.ref = entry.ref; call.button = &event;
+    (void)app->invoke(call);
+}
+
 void ScriptApp::clear_time_subscription()
 {
     if (time_subscription_) crystal_time_unsubscribe_ready(time_subscription_);
@@ -1762,7 +1907,7 @@ int ScriptApp::service_system_info(lua_State *state)
     set("app_allocations", static_cast<lua_Integer>(resources.allocations));
     set("app_objects", static_cast<lua_Integer>(resources.objects));
     set("app_tracked_bytes", static_cast<lua_Integer>(resources.heap_bytes));
-    set("app_callbacks", app ? static_cast<lua_Integer>(app->callbacks_.size()) : 0);
+    set("app_callbacks", app ? static_cast<lua_Integer>(app->callbacks_.size() + app->button_callback_count()) : 0);
     set("app_http_callbacks", app ? static_cast<lua_Integer>(app->request_callbacks_.size()) : 0);
     size_t app_storage_bytes = 0;
     if (app) (void)app->data_size(&app_storage_bytes);

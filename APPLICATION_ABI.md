@@ -581,6 +581,94 @@ Network readiness is IP acquisition, not DNS, TLS, or remote-server health.
 `ssid` and `ip` fields currently come from the Wi-Fi adapter even when Ethernet
 provides the active route. They are not a reliable active-interface report.
 
+### Physical buttons
+
+Named buttons are managed by Crystal. The P4 names `gpio2`, `gpio3`, `gpio4`,
+`gpio5`, and `gpio21` map to those GPIOs on connector P3. Crystal configures
+them as active-low inputs with internal pull-ups. Apps listen to them through
+this API and cannot change pin direction or electrical configuration.
+Other targets currently return an empty list; S3 BOOT restart is unchanged.
+Feature-detect `crystal.service.buttons` on older firmware.
+
+| Call | Result |
+| --- | --- |
+| `service.buttons.list()` | Array of available P3 input names on P4 |
+| `service.buttons.on(name, event, callback)` | Positive subscription ID, or nil for invalid/unavailable/full/closed |
+| `service.buttons.off(id)` | Boolean; removes only this app's subscription; repeated removal returns false |
+| `service.buttons.state(name)` | `{ready, pressed, level}` for the foreground app, otherwise nil |
+
+Register in `onCreate`. Up to eight button listeners per app are allowed;
+these also consume the existing 64 shared callback slots. Registrations
+survive pause/resume, but **only the foreground app receives button events**.
+There is no background permission or background state polling. Closing,
+failed creation and Lua runtime errors remove listeners automatically.
+Subscriptions added during a gesture start with the next gesture.
+
+Callbacks receive `{button, type, timestamp_ms, held_ms, level, pressed, reason}`
+on the UI task through the existing protected Lua budget, never on the GPIO
+task or an ISR. Return promptly. Timestamp is monotonic milliseconds modulo
+2^31 (about 24.9 days), independent of wall-clock changes. Duration is measured
+from the qualified press to the start of the stable release and clamped to
+a signed 32-bit integer. Level is 0 or 1. State is not ready until a stable
+release after boot, and stays not ready after restart commitment.
+
+| Event string | Meaning |
+| --- | --- |
+| `press` | Stable physical press |
+| `release` | Stable physical release |
+| `click` | Release after holding less than 800 ms |
+| `long_press` | Release after holding at least 800 ms, unless restart committed |
+| `falling` | Debounced high-to-low edge; press on this active-low button |
+| `rising` | Debounced low-to-high edge; release on this button |
+| `change` | Either debounced edge |
+| `cancel` | Discard the interaction; reason is `focus_lost`, `restart` or `overflow` |
+| `all` | Registration filter for all events above; never a callback type |
+
+Debouncing is internal: 30 ms stable on both edges, with no `debounce` event
+or per-app setting. Dispatch order is falling, press, change; then on release,
+rising, release, change, and click **or** long_press. Long_press fires on
+release, not when the threshold is crossed. Double-click and hold-repeat are
+not included; two short presses produce two immediate clicks.
+
+The five-second system restart remains assigned to `gpio2`. A committed
+restart cancels that gesture without click/long_press; apps cannot veto it.
+Immediate press callbacks can run before a future reboot is known, so use
+click for actions intended only for short presses. Do not depend on cancel
+callbacks to save data before restart.
+
+Switching apps or opening Quick Settings/system pages/modals cancels the
+outgoing gesture. A final cancel may run during focus loss, before onPause;
+no subsequent release/click is replayed on resume or sent to the next app.
+The app's keyboard retains foreground ownership. Queue overflow discards the
+backlog, cancels the interaction and requires a stable release to rearm.
+Registration does not replay events. Normal events have reason `none`.
+
+```lua
+local buttons = crystal.service.buttons
+return {
+    onCreate = function()
+        local label = crystal.ui.label(crystal.ui.screen(), {text = "Press GPIO3"})
+        if buttons and buttons.list()[1] then
+            local id = buttons.on("gpio3", "click", function(event)
+                crystal.ui.set_text(label, "Click: " .. event.held_ms .. " ms")
+            end)
+            if not id then crystal.ui.set_text(label, "Listener unavailable") end
+        end
+        return true
+    end,
+    -- No re-registration on resume or unsubscribe on destroy is needed.
+}
+```
+
+Native C++ apps use `buttons().on(CrystalButtonId::Gpio3, event_mask, callback,
+context)` from onCreate. The callback signature is
+`void(const CrystalButtonEvent &, void *)`; zero means registration failed.
+Build masks with `crystal_button_mask(CrystalButtonEventType::Click)` and `|`.
+Use `buttons().off(id)`, `buttons().clear()` and
+`CrystalButtons::available(CrystalButtonId::Gpio3)`. The same lifecycle and
+foreground rules apply; all methods are UI-task-only. The C++ timestamp uses
+full uint32 wrap, while Lua deliberately exposes 31 bits.
+
 ### OS countdown, notifications and location
 
 | Function | Result / meaning |
