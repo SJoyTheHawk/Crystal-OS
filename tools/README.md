@@ -323,6 +323,11 @@ The latter reuses the headless capture build and requires its host dependencies.
 Neither test replaces flashing and input qualification on both boards.
 See the [implementation status](../docs/architecture/IMPLEMENTATION_STATUS.md).
 
+Run `python3 tools/test_card_reader_parser.py` for the bounded host-only
+serial-frame parser tests. They cover the XOR protocol, checksum validation,
+CRLF framing, duplicate suppression, malformed frames and overflow recovery.
+The test does not open a serial port or require reader hardware.
+
 ## Dual-mode recovery checks
 
 Run `python3 tools/test_kiosk_control.py` for kiosk service/UI entry rejection,

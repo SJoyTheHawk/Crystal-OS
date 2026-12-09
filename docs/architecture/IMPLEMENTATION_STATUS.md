@@ -5,12 +5,11 @@
 
 ## Current priority
 
-The 0.18.0 dual-mode checkpoint is ready to commit. The user has now confirmed
-on P4 that Home-pill and card-switch swipes are disabled and Clock app buttons
-work. Remaining Phase 4/7 checks are tracked below. The reader lifecycle
-skeleton remains; next work is a host-tested serial-frame parser only. The
-external reader will use serial, but it is not connected, so UART hardware,
-GPIO assignments and device integration stay disabled.
+The 0.18.0 dual-mode checkpoint is committed and tagged. The user confirmed on
+P4 that Home-pill and card-switch swipes are disabled and Clock app buttons
+work. Phase 5.2 now has a bounded, host-tested frame parser. The external reader
+is not connected, so UART hardware, GPIO assignments and device integration
+stay disabled.
 
 ## Dual-mode recovery increment
 
@@ -73,6 +72,23 @@ Serial/JTAG; direct native USB package-installer negative testing remains open.
 - `test_kiosk_control.py`: production kiosk LAN/pairing enable, USB installer,
   Settings and management entry points reject access with no service calls.
 
+### Card reader parser increment
+
+- Added `CardFrameParser` for newline frames beginning `c=` with a two-digit
+  XOR checksum over the prefix and card ID. It rejects malformed, oversized,
+  non-ASCII, empty-ID and `-1` error frames, ignores unrelated serial chatter,
+  and accepts CRLF framing.
+- Duplicate suppression tracks only the most recently accepted ID for 10,000
+  monotonic milliseconds. Suppressed reads do not extend the window. Frame
+  storage is cleared after each line, and the parser does not log IDs.
+- `python3 tools/test_card_reader_parser.py`: PASS for known checksum vectors,
+  split-byte input, lower-case checksum, CRLF/whitespace, invalid frames,
+  duplicate boundaries, A-B-A ordering and oversized-line recovery.
+- ESP32-P4 `card_reader` Kiosk profile rebuild passes with the parser linked;
+  this profile was not flashed, and no serial transport is enabled.
+- UART setup, GPIO selection and device integration remain deferred until the
+  external reader is connected and its wiring is confirmed.
+
 ## First increment (earlier record)
 
 | Area | Implementation | Verification |
@@ -117,8 +133,9 @@ Physical startup/failure tests and kiosk qualification are still required.
    rejection, S3 hardware checks and recovery/OTA failure tests.
 2. Define authenticated maintenance, credential/update ownership and release
    qualification. Recovery does not add a public Settings or admin portal.
-3. Start Phase 5.2 with a host-tested frame parser. Keep UART integration off
-   until the external reader is attached and serial wiring is confirmed.
+3. Keep UART integration off until the external reader is attached and serial
+   wiring is confirmed; then add and test the ESP-IDF UART adapter around the
+   host-tested parser.
 
 ## Current policy and open decisions
 

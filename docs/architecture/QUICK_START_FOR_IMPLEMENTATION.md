@@ -20,11 +20,13 @@ and developer management entry points. Keep these restrictions while service
 access is designed. The older proposal to expose Quick Settings in kiosk mode
 has not been approved against the current deployment contract.
 
-The `crystal_card_reader` component now provides a lifecycle skeleton. Its
-stable registry ID is `card_reader`; its display name is `Card Reader`.
-Back stays inside the app. UART, GPIO, authorization, file transfer and the
-admin portal belong to later phases. Hardware-related class interfaces will
-be added with those phases once their requirements are settled.
+The `crystal_card_reader` component provides a lifecycle skeleton and a bounded
+host-tested `CardFrameParser`. Its stable registry ID is `card_reader`; its
+display name is `Card Reader`. Back stays inside the app. The parser accepts
+the `c=<card_id><XOR checksum>\n` protocol and suppresses the latest accepted
+card for 10 seconds. UART, GPIO, authorization, file transfer and the admin
+portal remain later work. Do not add UART or select pins before the external
+reader is connected and wiring is confirmed.
 
 ## Build the first increment
 
@@ -62,10 +64,10 @@ results independently; a host test or compilation does not prove device boot.
 
 ## Next tasks and decisions
 
-**Current sequence:** The P4 Clock dual-mode checkpoint is captured for v0.18.0.
-Continue remaining kiosk qualification while starting Phase 5.2's host-tested
-card-frame parser. The external reader will use serial, but is not connected;
-do not add or enable a UART driver or assign GPIO pins yet. See
+**Current sequence:** The P4 Clock dual-mode checkpoint is tagged v0.18.0 and
+the host-only Phase 5.2 parser is implemented. Continue remaining kiosk
+qualification. The external reader will use serial, but is not connected; do
+not add or enable a UART driver or assign GPIO pins yet. See
 [kiosk operation](KIOSK_MODE_OPERATION.md).
 
 Settle SFTP versus HTTPS and authenticated maintenance access before

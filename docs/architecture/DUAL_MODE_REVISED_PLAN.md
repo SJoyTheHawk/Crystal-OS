@@ -265,21 +265,21 @@ This is a **complete application**, not just a kiosk mode feature. It runs in ki
 
 **Python Reference:** `rc522_sn.py` lines 1-114
 
-**Status:** Parser is the next increment and will be host-tested without UART. UART transport remains deferred until reader hardware and wiring are available.
+**Status:** Host-tested parser implemented. UART transport remains deferred until reader hardware and wiring are available.
 
 **Implementation:**
-1. Implement a bounded host-testable parser for prefix, card ID, XOR checksum and newline framing.
-2. Apply the source protocol's 10-second suppression of a repeated most-recent accepted ID.
+1. [x] Implement a bounded host-testable parser for prefix, card ID, XOR checksum and newline framing.
+2. [x] Apply the source protocol's 10-second suppression of a repeated most-recent accepted ID.
 3. Add the ESP-IDF UART adapter only after the external reader is connected and wiring is confirmed.
 
 **Code Location:** `components/crystal_card_reader/src/card_frame_parser.cpp`; add the UART adapter separately when hardware is available.
 
 **Exit Criteria:**
-- [ ] Host parser accepts valid frame `c=1234567856\n` (XOR checksum is `56`)
-- [ ] Class parses card ID "12345678" correctly
-- [ ] Invalid checksum rejected
-- [ ] Duplicate within 10s suppressed
-- [ ] Unit tests pass
+- [x] Host parser accepts valid frame `c=1234567856\n` (XOR checksum is `56`)
+- [x] Parser returns card ID "12345678" separately from the checksum
+- [x] Invalid checksum rejected
+- [x] Duplicate within 10s suppressed
+- [x] Unit tests pass
 - [ ] UART receive path verified on connected reader hardware (deferred)
 
 **Dependencies:** Phase 5.1. The parser can be implemented before UART wiring is available.
@@ -770,16 +770,17 @@ The following documents are **historical references** (not active plans):
 
 ## 9. Next Steps
 
-**Current sequence:** Commit the v0.18.0 P4 dual-mode checkpoint, then start
-host-only Phase 5.2 parser work while the remaining kiosk qualification stays
-open. UART hardware remains gated on reader availability and confirmed wiring.
+**Current sequence:** The v0.18.0 P4 dual-mode checkpoint is committed. Phase
+5.2's host-only frame parser is implemented and tested; remaining kiosk
+qualification continues. UART hardware remains gated on reader availability and
+confirmed wiring.
 
 ### Immediate Actions (This Week)
 
 1. **Decision checkpoint:** Product owner reviews open questions (§4) and provides answers
 2. **Startup verification:** Verify the current fixed-app image and failure path on both boards
 3. **Input qualification:** Finish physical button/USB and Personal regression checks
-4. **Card reader:** Add and host-test the serial frame parser; leave UART disabled
+4. **Card reader:** Keep UART disabled until reader hardware is connected
 
 ### Short-Term (Next 2 Weeks)
 
@@ -806,16 +807,16 @@ open. UART hardware remains gated on reader availability and confirmed wiring.
 | Phase | Status | Started | Completed | Blockers |
 |-------|--------|---------|-----------|----------|
 | **Kiosk Mode** |
-| 1.1 Auto-start | Implemented; hardware qualification open | Existing; hardened 2026-12-10 | | S3/P4 current boot and failure checks |
+| 1.1 Auto-start | Implemented; P4 Clock boot confirmed; broader hardware qualification open | Existing; hardened 2026-12-10 | | S3 and Personal hardware qualification |
 | 1.2 Home gesture | Guard implemented; earlier P4 touch check | Existing | | Remaining board/input qualification |
 | 1.3 Back gesture | Base guard implemented | Existing | | Physical input validation |
-| 2.1 Crash recovery | Implemented; P4 fault checks in progress | 2026-12-10 | | S3 hardware, power-loss and OTA checks |
+| 2.1 Crash recovery | Implemented; P4 fault checks pass | 2026-12-10 | | S3 hardware, power-loss and OTA checks |
 | 2.2 Safe mode | Restricted service screen implemented; P4 user-confirmed | 2026-12-10 | | Remaining target/reset/OTA qualification |
 | 4.1 Settings verify | Entry points blocked | Existing | | Remaining board/input qualification |
 | 4.2 Panel gating | General Settings blocked; granular service UI deferred | Existing | | Authenticated maintenance design |
 | **Card Reader** |
-| 5.1 Structure | Skeleton implemented; host-only parser next | 2026-12-10 | | See implementation status for verification |
-| 5.2 Serial parser | Next: host-only parser; UART hardware deferred | 2026-12-10 | | External reader/wiring needed for UART adapter |
+| 5.1 Structure | Skeleton implemented; host lifecycle test passes | 2026-12-10 | | See implementation status for verification |
+| 5.2 Serial parser | Host parser implemented/tested; UART hardware deferred | 2026-12-10 | 2026-12-10 | External reader/wiring needed for UART adapter |
 | 5.3 Time gate | ❌ Not started | | | Crystal HAL NTP API |
 | 5.4 GPIO | ❌ Not started | | | Hardware pin assignments |
 | 5.5 Config | ❌ Not started | | | |
@@ -846,7 +847,7 @@ open. UART hardware remains gated on reader availability and confirmed wiring.
 - Card reader is a **110-151 hour effort** (3-4 months, 1 developer)
 - Several decisions needed from product owner and operations team
 
-**Next milestone:** Commit the v0.18.0 P4 kiosk checkpoint, then implement and host-test Phase 5.2's frame parser while remaining kiosk qualification continues. Keep UART hardware deferred until the reader is connected and wiring is confirmed.
+**Next milestone:** Continue outstanding kiosk qualification and wait for the external reader/wiring before implementing its UART adapter. Phase 5.2 frame parsing is complete at the host level.
 
 ---
 
