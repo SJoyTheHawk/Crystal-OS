@@ -1561,15 +1561,23 @@ void finish_snapshot_transition(lv_obj_t *container)
 
 bool persist_current_card()
 {
+#if CONFIG_CRYSTAL_MODE_KIOSK
+    // Fixed-app startup must not overwrite the Personal profile's selection.
+    return true;
+#else
     const char *id = crystal_registry_installed_id(s_current_index);
     if (id == nullptr || hal().storage == nullptr) {
         return false;
     }
     return hal().storage->set(kCurrentCardKey, id, strlen(id) + 1);
+#endif
 }
 
 size_t load_current_index()
 {
+#if CONFIG_CRYSTAL_MODE_KIOSK
+    return 0;
+#else
     char stored_id[32] = {};
     size_t length = sizeof(stored_id);
     if (hal().storage == nullptr ||
@@ -1585,6 +1593,7 @@ size_t load_current_index()
         }
     }
     return 0;
+#endif
 }
 
 bool start_card(size_t index, bool animate)
@@ -2238,6 +2247,15 @@ bool crystal_shell_init(ESP_Brookesia_Phone *phone)
         return false;
     }
 
+#if CONFIG_CRYSTAL_MODE_KIOSK
+    const char *fixed_id = crystal_registry_installed_id(0);
+    if (crystal_registry_installed_count() != 1 || fixed_id == nullptr ||
+            strcmp(fixed_id, CONFIG_CRYSTAL_KIOSK_APP) != 0) {
+        ESP_LOGE(TAG, "Kiosk shell requires only the configured firmware application");
+        return false;
+    }
+#endif
+
     ESP_Brookesia_Gesture *gesture = phone->getManager().getGesture();
     if (gesture == nullptr || gesture->getEventObj() == nullptr) {
         ESP_LOGE(TAG, "Brookesia gesture source is unavailable");
@@ -2268,7 +2286,10 @@ bool crystal_shell_init(ESP_Brookesia_Phone *phone)
         return false;
     }
 
-    if (!start_card(s_current_index) && s_current_index != 0) {
+    if (!start_card(s_current_index)) {
+        if (s_current_index == 0) {
+            return false;
+        }
         ESP_LOGW(TAG, "saved card unavailable; falling back to slot 0");
         if (!start_card(0)) {
             return false;

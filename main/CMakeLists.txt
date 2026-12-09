@@ -19,11 +19,14 @@ if(CONFIG_CRYSTAL_MODE_KIOSK)
     elseif(CONFIG_CRYSTAL_KIOSK_APP STREQUAL "calculator")
         set(CRYSTAL_SELECTED_APP_COMPONENT calculator_app)
         set(CRYSTAL_SELECTED_APP_DEFINE CRYSTAL_KIOSK_APP_CALCULATOR=1)
+    elseif(CONFIG_CRYSTAL_KIOSK_APP STREQUAL "card_reader")
+        set(CRYSTAL_SELECTED_APP_COMPONENT crystal_card_reader)
+        set(CRYSTAL_SELECTED_APP_DEFINE CRYSTAL_KIOSK_APP_CARD_READER=1)
     elseif(CONFIG_CRYSTAL_KIOSK_APP STREQUAL "video" AND IDF_TARGET STREQUAL "esp32p4")
         set(CRYSTAL_SELECTED_APP_COMPONENT video_app)
         set(CRYSTAL_SELECTED_APP_DEFINE CRYSTAL_KIOSK_APP_VIDEO=1)
     else()
-        set(CRYSTAL_KIOSK_APP_IDS clock weather calculator)
+        set(CRYSTAL_KIOSK_APP_IDS clock weather calculator card_reader)
         if(IDF_TARGET STREQUAL "esp32p4")
             list(APPEND CRYSTAL_KIOSK_APP_IDS video)
         endif()
@@ -49,6 +52,22 @@ idf_component_register(
     INCLUDE_DIRS "."
     REQUIRES ${CRYSTAL_APP_COMPONENTS} ${CRYSTAL_PERSONAL_RUNTIME_COMPONENTS} crystal_hal crystal_core crystal_app crystal_registry crystal_package crystal_signature crystal_control crystal_shell esp-brookesia ${CRYSTAL_LVGL_PORT_COMPONENT} ${CRYSTAL_BOARD_COMPONENT} crystal_wifi_diagnostics nvs_flash esp_timer espcoredump esp_https_ota app_update mbedtls
 )
+
+# Deployment Kconfig is unavailable during IDF's early dependency scan. Add
+# the selected app's include/link requirements once that configuration exists.
+idf_component_optional_requires(PRIVATE ${CRYSTAL_APP_COMPONENTS})
+
+if(CONFIG_CRYSTAL_MODE_KIOSK)
+    target_sources(${COMPONENT_LIB} PRIVATE "crystal_kiosk_recovery.cpp")
+endif()
+
+set(CRYSTAL_KIOSK_FAILURE_TEST "none" CACHE STRING "Development kiosk fault fixture: none, missing, start, stop, panic")
+if(NOT CRYSTAL_KIOSK_FAILURE_TEST STREQUAL "none")
+    if(NOT CONFIG_CRYSTAL_MODE_KIOSK OR NOT CRYSTAL_KIOSK_FAILURE_TEST MATCHES "^(missing|start|stop|panic)$")
+        message(FATAL_ERROR "Kiosk fault fixtures require Kiosk mode and missing, start, stop, or panic")
+    endif()
+    target_compile_definitions(${COMPONENT_LIB} PRIVATE CRYSTAL_KIOSK_FAILURE_TEST="${CRYSTAL_KIOSK_FAILURE_TEST}")
+endif()
 
 target_compile_options(${COMPONENT_LIB} PUBLIC -Wno-missing-field-initializers)
 if(CRYSTAL_SELECTED_APP_DEFINE)

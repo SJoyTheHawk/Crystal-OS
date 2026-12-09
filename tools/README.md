@@ -312,3 +312,21 @@ subscriber and Lua bindings, Bus countdowns and UI flows. The harness includes
 tools/test_phase17_clock_ready.lua; it checks deferred replay, replacement,
 pause/resume and teardown. See [Phase 4 results](../docs/bus/BUS_APP_PHASE_4_RESULTS.md)
 for package provenance and remaining board checks.
+
+## Kiosk startup and card reader skeleton
+
+Run `python3 tools/test_kiosk_startup.py` for production shell selection,
+Personal saved-card isolation and failed-launch propagation with host adapters.
+Run `python3 tools/test_card_reader_lifecycle.py` for the production reader
+component through LVGL/Brookesia install/start/Back/stop/restart/teardown.
+The latter reuses the headless capture build and requires its host dependencies.
+Neither test replaces flashing and input qualification on both boards.
+See the [implementation status](../docs/architecture/IMPLEMENTATION_STATUS.md).
+
+## Dual-mode recovery checks
+
+Run `python3 tools/test_kiosk_control.py` for kiosk service/UI entry rejection,
+`python3 tools/test_kiosk_recovery.py` for persisted crash-budget policy and
+`python3 tools/test_kiosk_buttons.py` for the production S3/P4 button task in
+both deployment modes. Kiosk recovery is documented in
+[the operation guide](../docs/architecture/KIOSK_MODE_OPERATION.md).

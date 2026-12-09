@@ -8,3 +8,5 @@ void crystal_boot_screen_update(const char *message, int progress);
 void crystal_boot_screen_finish();
 void crystal_boot_screen_fail(const char *message);
 bool crystal_boot_screen_active();
+// LVGL task only, with the display lock held. Used by restricted recovery.
+void crystal_boot_screen_dismiss();

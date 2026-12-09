@@ -2,9 +2,10 @@
 
 ## Current work
 
-The current P4 development release is [Crystal OS 0.17.0](releases/0.17.0.md).
-It includes a signed P4 build; its remaining device and P4.4 qualification
-limits are listed in the release record.
+The current P4 development checkpoint is [Crystal OS 0.18.0](releases/0.18.0.md).
+It records the dual-mode kiosk implementation and P4 recovery/input checks;
+remaining device and security qualification limits are listed in the release
+record.
 
 Current development targets the Waveshare ESP32-P4-WIFI6-Touch-LCD-4B.
 P4.1–P4.3 are accepted for their documented scopes; P4.4 performance, soak,
@@ -28,6 +29,7 @@ writing Lua apps, using the app APIs, and packaging, signing and installing `.ca
 
 | Folder | Contents |
 | --- | --- |
+| [architecture](architecture/README.md) | Dual-mode kiosk and card reader plans, implementation status and source references |
 | [platform](platform/README.md) | v2 architecture, runtime, ABI, catalog, lifecycle and app-update plans |
 | [bus](bus/README.md) | Lua Bus implementation, installation, catalog policy and active investigations |
 | [hardware/esp32-p4](hardware/esp32-p4/README.md) | P4 migration plans, tested build commands and board validation |

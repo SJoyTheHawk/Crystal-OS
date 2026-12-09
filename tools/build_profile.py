@@ -2,6 +2,8 @@
 """Configure and build a Crystal OS deployment profile in an isolated directory."""
 
 import argparse
+import hashlib
+import json
 import os
 from pathlib import Path
 import re
@@ -11,6 +13,40 @@ import sys
 
 
 ROOT = Path(__file__).resolve().parents[1]
+
+
+def write_deployment_manifest(
+    build_dir: Path,
+    target: str,
+    mode: str,
+    app: str | None,
+    firmware_version: str,
+    source_revision: str,
+    source_dirty: bool,
+) -> Path:
+    """Write reviewable, unsigned metadata beside the built firmware image."""
+    image = build_dir / "crystal_os.bin"
+    if not image.is_file():
+        raise FileNotFoundError(f"Expected firmware image was not produced: {image}")
+
+    manifest = {
+        "schema": 1,
+        "firmware_version": firmware_version,
+        "target": target,
+        "mode": mode,
+        "kiosk_app": app if mode == "kiosk" else None,
+        "source_revision": source_revision,
+        "source_dirty": source_dirty,
+        "image": image.name,
+        "image_sha256": hashlib.sha256(image.read_bytes()).hexdigest(),
+        "kiosk_status": "experimental" if mode == "kiosk" else None,
+        "signed": False,
+    }
+    output = build_dir / "deployment.json"
+    temporary = output.with_suffix(".json.tmp")
+    temporary.write_text(json.dumps(manifest, indent=2, sort_keys=True) + "\n")
+    temporary.replace(output)
+    return output
 
 
 def set_sdkconfig_value(path: Path, key: str, value: str | None) -> None:
@@ -68,9 +104,38 @@ def main() -> int:
     if args.mode == "kiosk":
         set_sdkconfig_value(sdkconfig, "CRYSTAL_KIOSK_APP", f'"{args.app}"')
 
+    # Normal profile builds always disable developer fault injection, including
+    # when reusing a directory previously used for kiosk recovery tests.
+    command.extend(["-D", "CRYSTAL_KIOSK_FAILURE_TEST=none"])
     subprocess.run(command + ["reconfigure"], check=True, env=env)
     subprocess.run(command + ["build"], check=True, env=env)
+    project_file = (ROOT / "CMakeLists.txt").read_text()
+    version_match = re.search(
+        r"project\s*\(\s*crystal_os\s+VERSION\s+([^\s)]+)",
+        project_file,
+        re.IGNORECASE,
+    )
+    if version_match is None:
+        print("Could not read firmware version from root CMakeLists.txt", file=sys.stderr)
+        return 2
+    revision = subprocess.run(
+        ["git", "rev-parse", "HEAD"], cwd=ROOT, check=True,
+        capture_output=True, text=True,
+    ).stdout.strip()
+    dirty = subprocess.run(
+        ["git", "status", "--porcelain", "--untracked-files=no"], cwd=ROOT,
+        check=True, capture_output=True, text=True,
+    ).stdout.strip() != ""
+    try:
+        manifest = write_deployment_manifest(
+            build_dir, args.target, args.mode, args.app,
+            version_match.group(1), revision, dirty,
+        )
+    except (OSError, ValueError) as error:
+        print(f"Could not write deployment metadata: {error}", file=sys.stderr)
+        return 2
     print(f"Built {args.target} {args.mode} profile in {build_dir}")
+    print(f"Deployment metadata: {manifest}")
     if args.mode == "kiosk":
         print("WARNING: kiosk interaction and security lockdown are incomplete; do not deploy this image.")
     return 0

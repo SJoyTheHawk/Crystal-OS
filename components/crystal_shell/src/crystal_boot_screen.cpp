@@ -180,3 +180,17 @@ bool crystal_boot_screen_active()
     return false;
 #endif
 }
+
+void crystal_boot_screen_dismiss()
+{
+#if CONFIG_IDF_TARGET_ESP32P4
+    if (s_timer != nullptr) { lv_timer_del(s_timer); s_timer = nullptr; }
+    if (s_root != nullptr) {
+        lv_anim_del(s_root, nullptr);
+        lv_obj_del(s_root);
+    }
+    s_root = s_logo = s_phase = s_status = s_progress = nullptr;
+    s_terminal = true;
+    s_active.store(false);
+#endif
+}

@@ -161,6 +161,11 @@ idf.py -B build/manual-p4 menuconfig
 idf.py -B build/manual-p4 build
 ```
 
+The profile helper writes `deployment.json` beside `crystal_os.bin`. It records
+the target, mode, selected kiosk app, source revision and dirty-tree state, and
+the image SHA-256. This metadata is unsigned and does not establish firmware
+authenticity; release signing is a separate qualification step.
+
 Use a different build directory for each mode; do not reuse one when changing
 profiles.
 
@@ -203,9 +208,9 @@ planned. See [desktop simulation](docs/guides/SIMULATOR.md) and [host tools](too
 
 ## Project status
 
-The current P4 development release is **0.17.0** for the Waveshare
-ESP32-P4-WIFI6-Touch-LCD-4B. The signed development build and its validation
-limits are recorded in the [release notes](docs/releases/0.17.0.md).
+The current P4 development checkpoint is **0.18.0** for the Waveshare
+ESP32-P4-WIFI6-Touch-LCD-4B. Its dual-mode results and validation limits are
+recorded in the [release notes](docs/releases/0.18.0.md).
 
 Phases 14–16 are complete for development acceptance: package installation,
 signature verification, the WiFi panel and USB CLI fallback, and the shared
@@ -260,6 +265,7 @@ references, implementation records and important unresolved findings.
 | P4 migration | [Overview](docs/hardware/esp32-p4/MIGRATION_PLAN_ESP32_P4.md) · [Detailed proposal](docs/hardware/esp32-p4/CRYSTAL_OS_V2_P4_MIGRATION_PLAN.md) |
 | App platform | [Lua app and CAPP reference](APPLICATION_ABI.md) · [Overview](docs/platform/APP_PLATFORM_V2_OVERVIEW.md) · [Implementation plan](docs/platform/APP_PLATFORM_V2_IMPLEMENTATION_PLAN.md) |
 | Bus Lite | [Package](examples/bus3p/README.md) · [Transformation plan](docs/bus/README.md) · [Install/test](docs/bus/BUS_APP_QUICK_START.md) |
+| Kiosk and card reader | [Quick start](docs/architecture/QUICK_START_FOR_IMPLEMENTATION.md) · [Status](docs/architecture/IMPLEMENTATION_STATUS.md) · [Architecture index](docs/architecture/README.md) |
 | Original OS architecture | [Design](docs/archive/v1/DESIGN.md) · [Code guide](docs/archive/v1/CODE_GUIDE.md) |
 | Build and recovery | [P4 build/flash](docs/hardware/esp32-p4/ESP32_P4_PHASE1_VALIDATION.md#build-from-the-repository-root) · [S3 ESP-IDF commands](docs/guides/ESP_IDF_COMMAND_GUIDE.md) · [Tools](tools/README.md) |
 | Focused checks | [Regression guide](docs/platform/APP_PLATFORM_V2_PHASE_15_16_TEST_GUIDE.md) |

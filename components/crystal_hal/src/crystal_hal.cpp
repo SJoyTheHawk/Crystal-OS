@@ -1187,12 +1187,20 @@ bool write_alarm_tone(uint32_t frequency_hz, uint32_t duration_ms)
 void reset_button_task(void *)
 {
 #if CONFIG_IDF_TARGET_ESP32P4
+#if !CONFIG_CRYSTAL_MODE_KIOSK
     CrystalRestartHold hold;
+#endif
     int32_t previous = CrystalRestartHold::kInactive;
     for (;;) {
+#if !CONFIG_CRYSTAL_MODE_KIOSK
         const bool level = gpio_get_level(kResetButtonGpio) != 0;
+#endif
         const uint32_t now = crystal_hal_button_now_ms();
+#if CONFIG_CRYSTAL_MODE_KIOSK
+        const int32_t remaining = CrystalRestartHold::kInactive;
+#else
         const int32_t remaining = hold.sample(!level, now);
+#endif
         s_restart_hold_remaining.store(remaining);
         for (gpio_num_t gpio : kP3ButtonGpios) {
             s_button_stream.sample(static_cast<CrystalButtonId>(gpio), gpio_get_level(gpio) != 0,
@@ -1211,7 +1219,9 @@ void reset_button_task(void *)
     }
 #else
     uint32_t held_ms = 0;
+#if !CONFIG_CRYSTAL_MODE_KIOSK
     bool armed = false;
+#endif
     bool pressed = false;
 
     for (;;) {
@@ -1220,7 +1230,9 @@ void reset_button_task(void *)
         if (gpio_get_level(kResetButtonGpio) != 0) {
             if (held_ms >= kResetPollMs) ESP_LOGI(TAG, "reset button released after %ums", (unsigned)held_ms);
             held_ms = 0;
+#if !CONFIG_CRYSTAL_MODE_KIOSK
             armed = false;
+#endif
             pressed = false;
             continue;
         }
@@ -1232,6 +1244,7 @@ void reset_button_task(void *)
         held_ms += kResetPollMs;
 
         // Log once per press so a partial hold is visible in the console.
+#if !CONFIG_CRYSTAL_MODE_KIOSK
         if (!armed && held_ms >= 1000) {
             armed = true;
             ESP_LOGW(TAG, "reset button held, rebooting in %ums unless released",
@@ -1244,6 +1257,7 @@ void reset_button_task(void *)
             vTaskDelay(pdMS_TO_TICKS(50));
             esp_restart();
         }
+#endif
     }
 #endif
 }
@@ -1275,8 +1289,12 @@ void start_reset_button()
 #if CONFIG_IDF_TARGET_ESP32P4
     s_button_available.store(true);
 #endif
+#if CONFIG_CRYSTAL_MODE_KIOSK
+    ESP_LOGI(TAG, "Physical buttons ready; system restart hold disabled in kiosk mode");
+#else
     ESP_LOGI(TAG, "reset button ready on GPIO%d, hold %ums to reboot",
              (int)kResetButtonGpio, (unsigned)kResetHoldMs);
+#endif
 }
 
 // DNS health monitoring state

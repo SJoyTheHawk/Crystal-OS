@@ -9,6 +9,10 @@ idf_component_register(
     REQUIRES crystal_registry crystal_hal crystal_app crystal_core crystal_control crystal_wifi_diagnostics esp-brookesia lvgl freertos
 )
 
+# Core dispatches UI events back into the shell. Record that reverse link
+# dependency even when restricted startup never references shell_init().
+idf_component_add_link_dependency(FROM crystal_core TO crystal_shell)
+
 # Pre-sized artwork avoids runtime PNG decoding/scaling and S3 flash growth.
 if(IDF_TARGET STREQUAL "esp32p4")
     target_add_binary_data(${COMPONENT_LIB} "assets/crystalos_boot_logo_256.bin"

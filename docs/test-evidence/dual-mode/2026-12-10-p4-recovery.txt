@@ -1,0 +1,91 @@
+P4 dual-mode recovery checks - 2026-12-10 (Asia/Hong_Kong)
+Board: ESP32-P4 revision 1.3. Application-only updates at 0x30000.
+Sanitized excerpts; no network identifiers, credentials or card data.
+User confirmed failed-start restricted screen has no launcher/Settings controls.
+
+Graceful STOP fault
+I (2109) app_init: ELF file SHA256:  e48bbf2de...
+I (2193) kiosk_recovery: Kiosk boot: failures=0/3 restricted=0 reset=1
+I (2880) crystal_boot: Starting fixed kiosk application: clock
+I (3021) crystal_shell: active card 1/1: clock
+I (3022) crystal_boot: USB package-install transport disabled in kiosk mode
+I (3233) crystal_boot: first-frame baseline: 1062 ms
+E (4031) kiosk_recovery: Fixed kiosk app left foreground; restarting in one second
+I (2116) app_init: ELF file SHA256:  e48bbf2de...
+I (2200) kiosk_recovery: Kiosk boot: failures=1/3 restricted=0 reset=3
+I (2890) crystal_boot: Starting fixed kiosk application: clock
+I (3031) crystal_shell: active card 1/1: clock
+I (3031) crystal_boot: USB package-install transport disabled in kiosk mode
+I (3173) crystal_boot: first-frame baseline: 996 ms
+E (4040) kiosk_recovery: Fixed kiosk app left foreground; restarting in one second
+I (2115) app_init: ELF file SHA256:  e48bbf2de...
+I (2200) kiosk_recovery: Kiosk boot: failures=2/3 restricted=0 reset=3
+I (2890) crystal_boot: Starting fixed kiosk application: clock
+I (3030) crystal_shell: active card 1/1: clock
+I (3031) crystal_boot: USB package-install transport disabled in kiosk mode
+I (3241) crystal_boot: first-frame baseline: 1064 ms
+E (4039) kiosk_recovery: Fixed kiosk app left foreground; restarting in one second
+I (2116) app_init: ELF file SHA256:  e48bbf2de...
+I (2197) kiosk_recovery: Kiosk boot: failures=3/3 restricted=1 reset=3
+E (2887) kiosk_recovery: Restricted kiosk recovery: Configured kiosk application unavailable
+I (2890) crystal_boot: USB package-install transport disabled in kiosk mode
+I (2921) crystal_boot: first-frame baseline: 744 ms
+
+Real onCreate failure
+I (2108) app_init: ELF file SHA256:  ad62cb043...
+I (2232) kiosk_recovery: Kiosk boot: failures=0/3 restricted=0 reset=1
+I (2866) crystal_hal: Physical buttons ready; system restart hold disabled in kiosk mode
+I (2922) crystal_boot: Starting fixed kiosk application: clock
+W (2926) crystal_boot: Injecting kiosk onCreate failure
+E (2931) crystal_shell: failed to open card 0 (clock)
+E (2931) kiosk_recovery: Restricted kiosk recovery: Configured kiosk application unavailable
+I (2936) crystal_boot: USB package-install transport disabled in kiosk mode
+I (2978) crystal_boot: first-frame baseline: 808 ms
+
+CPU panic fault
+I (2108) app_init: ELF file SHA256:  3dcdfbe84...
+I (2193) kiosk_recovery: Kiosk boot: failures=0/3 restricted=0 reset=1
+I (2828) crystal_hal: Physical buttons ready; system restart hold disabled in kiosk mode
+I (2884) crystal_boot: Starting fixed kiosk application: clock
+I (3024) crystal_shell: active card 1/1: clock
+I (3025) crystal_boot: USB package-install transport disabled in kiosk mode
+I (3235) crystal_boot: first-frame baseline: 1065 ms
+abort() was called at PC 0x4801f4b5 on core 0
+ELF file SHA256: 3dcdfbe84
+I (2113) app_init: ELF file SHA256:  3dcdfbe84...
+I (2611) kiosk_recovery: Kiosk boot: failures=1/3 restricted=0 reset=4
+I (3246) crystal_hal: Physical buttons ready; system restart hold disabled in kiosk mode
+I (3302) crystal_boot: Starting fixed kiosk application: clock
+I (3441) crystal_shell: active card 1/1: clock
+I (3441) crystal_boot: USB package-install transport disabled in kiosk mode
+I (3651) crystal_boot: first-frame baseline: 1477 ms
+abort() was called at PC 0x4801f4b5 on core 0
+ELF file SHA256: 3dcdfbe84
+I (2112) app_init: ELF file SHA256:  3dcdfbe84...
+I (2617) kiosk_recovery: Kiosk boot: failures=2/3 restricted=0 reset=4
+I (3252) crystal_hal: Physical buttons ready; system restart hold disabled in kiosk mode
+I (3308) crystal_boot: Starting fixed kiosk application: clock
+I (3446) crystal_shell: active card 1/1: clock
+I (3447) crystal_boot: USB package-install transport disabled in kiosk mode
+I (3657) crystal_boot: first-frame baseline: 1484 ms
+abort() was called at PC 0x4801f4b5 on core 0
+ELF file SHA256: 3dcdfbe84
+I (2112) app_init: ELF file SHA256:  3dcdfbe84...
+I (2624) kiosk_recovery: Kiosk boot: failures=3/3 restricted=1 reset=4
+I (3258) crystal_hal: Physical buttons ready; system restart hold disabled in kiosk mode
+E (3315) kiosk_recovery: Restricted kiosk recovery: Configured kiosk application unavailable
+I (3318) crystal_boot: USB package-install transport disabled in kiosk mode
+I (3348) crystal_boot: first-frame baseline: 1175 ms
+
+Final normal Clock
+I (2108) app_init: ELF file SHA256:  68aac4934...
+I (2191) kiosk_recovery: Kiosk boot: failures=0/3 restricted=0 reset=1
+I (2825) crystal_hal: Physical buttons ready; system restart hold disabled in kiosk mode
+I (2881) crystal_boot: Starting fixed kiosk application: clock
+I (3020) crystal_shell: active card 1/1: clock
+I (3021) crystal_boot: USB package-install transport disabled in kiosk mode
+I (3231) crystal_boot: first-frame baseline: 1061 ms
+I (63034) kiosk_recovery: Fixed app healthy for 60 seconds; failure count cleared
+
+Final normal image SHA-256: 4b9612f869592bc0b0fcfc9b2f8973b1bee8457b6924ffff6e6b11662eaa1311
+Fault injection: none. Device left running normal Clock kiosk.

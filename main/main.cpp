@@ -18,6 +18,9 @@
 #include "bsp/display.h"
 #include "bsp/esp-bsp.h"
 #include "esp_brookesia.hpp"
+#ifdef CRYSTAL_KIOSK_APP_CARD_READER
+#include "card_reader_app.hpp"
+#endif
 #if !CONFIG_CRYSTAL_MODE_KIOSK
 #include "dev_tester_app.hpp"
 #endif
@@ -55,6 +58,9 @@
 #include "crystal_shell.hpp"
 #include "crystal_stylesheet.hpp"
 #include "crystal_boot_screen.hpp"
+#if CONFIG_CRYSTAL_MODE_KIOSK
+#include "crystal_kiosk_recovery.hpp"
+#endif
 #include "crystal_ui_metrics.hpp"
 #include "lvgl.h"
 #include "nvs_flash.h"
@@ -70,6 +76,20 @@ static int64_t s_boot_start_us;
 static bool s_boot_display_locked = false;
 static bool s_boot_ui_visible = false;
 static lv_timer_t *s_package_cleanup_timer = nullptr;
+
+#ifdef CRYSTAL_KIOSK_FAILURE_TEST
+class KioskStartupFailureApp final : public CrystalApp {
+public:
+    KioskStartupFailureApp() : CrystalApp("Kiosk startup failure fixture") {}
+protected:
+    bool onCreate() override { ESP_LOGW(TAG, "Injecting kiosk onCreate failure"); return false; }
+};
+static CrystalApp *make_kiosk_failure_app() { return new KioskStartupFailureApp(); }
+#endif
+
+#ifdef CRYSTAL_KIOSK_APP_CARD_READER
+static CrystalApp *make_card_reader_app() { return new CardReaderApp(); }
+#endif
 
 static void log_restart_clock()
 {
@@ -119,6 +139,9 @@ static CrystalApp *make_package_app(const CrystalPackageManifest &manifest)
 #endif
 
 static const CrystalAppEntry kApps[] = {
+#ifdef CRYSTAL_KIOSK_APP_CARD_READER
+    {"card_reader", make_card_reader_app, true, 0},
+#endif
 #if !CONFIG_CRYSTAL_MODE_KIOSK
     {"dev_tester", make_dev_tester_app, true, 0},
 #endif
@@ -252,6 +275,9 @@ extern "C" void app_main(void)
     }
 
     crystal_time_init();
+#if CONFIG_CRYSTAL_MODE_KIOSK
+    crystal_kiosk_boot_begin();
+#endif
     ESP_ERROR_CHECK(bsp_spiffs_mount());
 
     lv_display_t *display = bsp_display_start();
@@ -384,7 +410,9 @@ extern "C" void app_main(void)
     // Start the OTA worker after the UI/event queue and core services exist.
     // Starting it during early boot can race queue users while app_main is
     // still bringing up the display and LVGL.
+#if !CONFIG_CRYSTAL_MODE_KIOSK
     crystal_update_init();
+#endif
     if (crystal_crash_should_notify()) {
         (void)crystal_ui_post(UI_EVT_CRASH_RECOVERED);
         crystal_crash_mark_displayed();
@@ -399,17 +427,55 @@ extern "C" void app_main(void)
             break;
         }
     }
-    require_boot_step(kiosk_app != nullptr, "Configured kiosk application has no firmware factory");
-    ESP_LOGI(TAG, "Starting fixed kiosk application: %s", kiosk_app->id);
-    require_boot_step(crystal_registry_install(phone, kiosk_app, 1),
-                      "Failed to install configured kiosk application");
+#ifdef CRYSTAL_KIOSK_FAILURE_TEST
+    if (strcmp(CRYSTAL_KIOSK_FAILURE_TEST, "missing") == 0) kiosk_app = nullptr;
+    CrystalAppEntry failure_entry{};
+    if (kiosk_app != nullptr && strcmp(CRYSTAL_KIOSK_FAILURE_TEST, "start") == 0) {
+        failure_entry = *kiosk_app;
+        failure_entry.factory = make_kiosk_failure_app;
+        kiosk_app = &failure_entry;
+    }
+#endif
+    bool kiosk_ready = !crystal_kiosk_recovery_required() && kiosk_app != nullptr;
+    if (kiosk_ready) {
+        ESP_LOGI(TAG, "Starting fixed kiosk application: %s", kiosk_app->id);
+        kiosk_ready = crystal_registry_install(phone, kiosk_app, 1);
+        kiosk_ready = kiosk_ready && crystal_shell_init(phone) &&
+            crystal_kiosk_watch_app(phone, crystal_registry_installed_app(0));
+    }
+    if (!kiosk_ready) {
+        require_boot_step(crystal_kiosk_restrict("Configured kiosk application unavailable"),
+                          "Failed to create restricted kiosk recovery screen");
+    } else {
+        crystal_update_init();
+#ifdef CRYSTAL_KIOSK_FAILURE_TEST
+        if (strcmp(CRYSTAL_KIOSK_FAILURE_TEST, "panic") == 0) {
+            require_boot_step(lv_timer_create([](lv_timer_t *) { abort(); }, 1000, nullptr) != nullptr,
+                              "Failed to schedule kiosk crash test");
+        }
+        if (strcmp(CRYSTAL_KIOSK_FAILURE_TEST, "stop") == 0) {
+            auto *timer = lv_timer_create([](lv_timer_t *timer) {
+                auto *test_phone = static_cast<ESP_Brookesia_Phone *>(timer->user_data);
+                auto *app = test_phone->getManager().getActiveApp();
+                if (app != nullptr) {
+                    ESP_Brookesia_CoreAppEventData_t event{};
+                    event.id = app->getId();
+                    event.type = ESP_BROOKESIA_CORE_APP_EVENT_TYPE_STOP;
+                    (void)test_phone->sendAppEvent(&event);
+                }
+            }, 1000, phone);
+            require_boot_step(timer != nullptr, "Failed to schedule kiosk stop test");
+            lv_timer_set_repeat_count(timer, 1);
+        }
+#endif
+    }
 #else
     require_boot_step(
         crystal_registry_install(phone, kApps, sizeof(kApps) / sizeof(kApps[0])),
         "Failed to install app registry"
     );
-#endif
     require_boot_step(crystal_shell_init(phone), "Failed to start card shell");
+#endif
 #if !CONFIG_CRYSTAL_MODE_KIOSK
     if (!crystal_control_usb_start()) {
         ESP_LOGW(TAG, "USB developer transport unavailable");
@@ -431,11 +497,17 @@ extern "C" void app_main(void)
         (void)crystal_ui_post(UI_EVT_OTA_ROLLED_BACK);
     }
 
-    crystal_boot_screen_finish();
+#if CONFIG_CRYSTAL_MODE_KIOSK
+    if (!crystal_kiosk_recovery_required()) {
+#endif
+        crystal_boot_screen_finish();
 #if CONFIG_IDF_TARGET_ESP32P4
     // Shell objects live on the top layer too; present startup above them until
     // its timer applies Ready and completes the fade. Never wait for Wi-Fi.
     (void)crystal_boot_screen_show();
+#endif
+#if CONFIG_CRYSTAL_MODE_KIOSK
+    }
 #endif
     lv_refr_now(display);
     const int64_t elapsed_ms = (esp_timer_get_time() - s_boot_start_us) / 1000;
@@ -449,7 +521,10 @@ extern "C" void app_main(void)
     // S3 stays dark through UI construction. P4 has already presented the boot
     // overlay, which now fades away when the shell is ready.
     (void)bsp_display_brightness_set(hal().brightness->get());
-    crystal_core_start_services();
+#if CONFIG_CRYSTAL_MODE_KIOSK
+    if (!crystal_kiosk_recovery_required())
+#endif
+        crystal_core_start_services();
 #ifdef CRYSTAL_WIFI_DIAGNOSTICS
     crystal_wifi_diagnostics_start_uart();
 #endif
