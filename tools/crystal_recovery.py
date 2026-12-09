@@ -89,10 +89,17 @@ def _load_flash_metadata(firmware_dir: Path) -> tuple[dict[str, str], dict[str, 
         metadata = json.loads(metadata_path.read_text(encoding="utf-8"))
         files = metadata["flash_files"]
         settings = metadata.get("flash_settings", {})
+        extra_args = metadata.get("extra_esptool_args", {})
     except (OSError, json.JSONDecodeError, KeyError, TypeError) as exc:
         raise RecoveryError(f"invalid ESP-IDF flash metadata: {metadata_path}") from exc
     if not isinstance(files, dict) or not files:
         raise RecoveryError(f"no flash files found in {metadata_path}")
+    if not isinstance(settings, dict) or not isinstance(extra_args, dict):
+        raise RecoveryError(f"invalid ESP-IDF flash settings: {metadata_path}")
+    chip = extra_args.get("chip", "esp32s3")
+    if not isinstance(chip, str) or chip not in {"esp32s3", "esp32p4"}:
+        raise RecoveryError(f"unsupported ESP-IDF target chip: {chip}")
+    settings["chip"] = chip
     return {str(offset): str(name) for offset, name in files.items()}, {
         str(key): str(value) for key, value in settings.items()
     }
@@ -115,7 +122,7 @@ def _resolve_flash_files(firmware_dir: Path, names: Iterable[str]) -> list[tuple
 
 def _write_flash_arguments(firmware_dir: Path, files: Iterable[tuple[str, Path]]) -> list[str]:
     _, settings = _load_flash_metadata(firmware_dir)
-    args = ["--chip", "esp32s3", "--port"]  # port is inserted by caller
+    args = ["--chip", settings.get("chip", "esp32s3"), "--port"]  # port is inserted by caller
     # Keep these options compatible with both esptool 4 and 5.
     args += ["--baud", DEFAULT_BAUD, "--before", "default-reset", "--after", "hard-reset"]
     args += ["write-flash"]
@@ -169,11 +176,15 @@ def factory_reset_recovery(port: str, firmware_dir: Path) -> bool:
     if not confirm("FINAL CONFIRMATION: erase all user data and restore factory state?"):
         print("Aborted.")
         return False
-    if not run_esptool(["--chip", "esp32s3", "--port", port, "--before", "default-reset", "--after", "hard-reset", "erase-flash"]):
+    try:
+        offsets, settings = _load_flash_metadata(firmware_dir)
+        names = {Path(name).name for name in offsets.values()}
+    except RecoveryError as exc:
+        print(f"Error: {exc}", file=sys.stderr)
+        return False
+    if not run_esptool(["--chip", settings["chip"], "--port", port, "--before", "default-reset", "--after", "hard-reset", "erase-flash"]):
         return False
     try:
-        offsets, _ = _load_flash_metadata(firmware_dir)
-        names = {Path(name).name for name in offsets.values()}
         # The generated map includes storage.bin for this project.  If a future
         # build omits it, the remaining boot/app images are still sufficient.
         return _flash(port, firmware_dir, names)
@@ -207,8 +218,13 @@ def extract_coredump(port: str, output_file: Path, firmware_dir: Path) -> bool:
         return False
     output_file.parent.mkdir(parents=True, exist_ok=True)
     print(f"\n=== EXTRACT COREDUMP ({offset:#x}, {size:#x}) ===")
+    try:
+        _, settings = _load_flash_metadata(firmware_dir)
+    except RecoveryError as exc:
+        print(f"Error: {exc}", file=sys.stderr)
+        return False
     ok = run_esptool([
-        "--chip", "esp32s3", "--port", port, "--before", "default-reset",
+        "--chip", settings["chip"], "--port", port, "--before", "default-reset",
         "--after", "no-reset", "read-flash", hex(offset), hex(size), str(output_file)
     ])
     if ok:

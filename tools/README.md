@@ -123,7 +123,10 @@ esp-coredump.py info_corefile -t raw build/crystal_os.elf /tmp/crystal-coredump.
 Use `CRYSTAL_ESPTOOL` to select a particular executable or wrapper, for
 example `CRYSTAL_ESPTOOL="python3 -m esptool"`. The tool streams esptool's
 progress and returns a non-zero status when a confirmation, validation, or
-flash operation fails.
+flash operation fails. It reads the target chip from ESP-IDF's generated flash
+metadata, supporting both the preserved S3 image and the current P4 image.
+`python3 tools/test_crystal_recovery.py` checks the selected target and recovery
+commands without connecting to hardware.
 
 ## App packages (Phase 14)
 

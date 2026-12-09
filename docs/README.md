@@ -2,6 +2,10 @@
 
 ## Current work
 
+The current P4 development release is [Crystal OS 0.17.0](releases/0.17.0.md).
+It includes a signed P4 build; its remaining device and P4.4 qualification
+limits are listed in the release record.
+
 Current development targets the Waveshare ESP32-P4-WIFI6-Touch-LCD-4B.
 P4.1–P4.3 are accepted for their documented scopes; P4.4 performance, soak,
 package/OTA and remaining feature qualification stay open. Phase 17 runtime

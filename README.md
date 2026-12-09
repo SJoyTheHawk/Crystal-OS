@@ -158,6 +158,10 @@ planned. See [desktop simulation](docs/guides/SIMULATOR.md) and [host tools](too
 
 ## Project status
 
+The current P4 development release is **0.17.0** for the Waveshare
+ESP32-P4-WIFI6-Touch-LCD-4B. The signed development build and its validation
+limits are recorded in the [release notes](docs/releases/0.17.0.md).
+
 Phases 14–16 are complete for development acceptance: package installation,
 signature verification, the WiFi panel and USB CLI fallback, and the shared
 UI/declarative framework. See the [closure record](docs/archive/phase15-16/APP_PLATFORM_V2_PHASE_15_16_CLOSURE_CHECKLIST.md).
