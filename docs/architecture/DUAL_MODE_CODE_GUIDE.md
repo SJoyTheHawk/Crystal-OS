@@ -165,12 +165,15 @@ while locked. The Admin mode banner persists when the panel or Settings closes.
    of attempts remaining. The sixth digit submits automatically; the checkmark
    button remains in the keypad. The close button and direct backdrop clicks
    dismiss the overlay.
-4. **Kiosk-restricted settings page** (shell): reachable only through the
-   authenticated tile. Brightness (retained from the public panel),
-   Wi-Fi, network diagnostics, sleep timeout, read-only system info,
-   soft restart. Built from the existing Settings row builders but never
-   routed through `settings_open()` (the full Personal overlay).
-   `close_settings_and_restore_app()` is the only exit path.
+4. **Settings override checkpoint (2026-12-12)**: `admin_settings_open()`
+   retains the authenticated lifecycle and fixed app beneath the overlay, then
+   calls the same `settings_populate_options()` as Personal mode. The option
+   order, labels, summaries and page callbacks are shared. Existing backend
+   guards remain. The subsequent refinement omits only Manage Apps and
+   Developer Tools in kiosk builds, retaining all other shared controls.
+   Gesture handling and panel creation reject Quick Settings while the
+   Settings page stack is nonempty. `close_settings_and_restore_app()` is the exit path.
+   See the [handoff](../test-evidence/dual-mode/2026-12-12-personal-settings-override.md).
 5. **Admin banner and session**: keep the Admin mode bar above Quick Settings
    and all Settings pages. The session expires after three minutes without
    interaction or at the absolute 30-minute limit, even if activity continues.

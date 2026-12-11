@@ -411,6 +411,7 @@ void admin_surface_attach(lv_obj_t *root);
 void admin_pin_open();
 void admin_session_end(bool close_settings);
 void admin_settings_open();
+void settings_populate_options(lv_obj_t *content);
 void admin_quick_controls_update(bool active);
 void admin_pin_close();
 void open_restart_confirm();
@@ -928,6 +929,8 @@ void quick_tile_set_text(lv_obj_t *tile, const char *text)
 
 bool create_quick_settings()
 {
+    // Settings owns input until its entire page stack has closed.
+    if (s_system_page_depth != 0) return false;
 #if CONFIG_CRYSTAL_MODE_KIOSK
     if (!s_kiosk_app_available) return false;
 #endif
@@ -2136,7 +2139,7 @@ void on_gesture_pressing(lv_event_t *event)
         return;
     }
 #if CONFIG_CRYSTAL_MODE_KIOSK
-    if (s_modal_open || s_keyboard_open || !s_kiosk_app_available) {
+    if (s_system_page_depth != 0 || s_modal_open || s_keyboard_open || !s_kiosk_app_available) {
         s_gesture_owner = CrystalGestureOwner::App;
         return;
     }
@@ -2294,6 +2297,7 @@ void on_gesture_release(lv_event_t *event)
 #endif
     }
     if (owner == CrystalGestureOwner::QuickSettings && info != nullptr) {
+        if (s_system_page_depth != 0) return;
         lv_area_t panel_area{};
         if (s_quick_panel != nullptr) lv_obj_get_coords(s_quick_panel, &panel_area);
         const bool inside_panel = s_quick_catcher != nullptr && s_quick_panel != nullptr &&
@@ -3750,6 +3754,13 @@ void admin_surface_bubble_tree(lv_obj_t *obj)
 void admin_surface_event(lv_event_t *event)
 {
     const auto code = lv_event_get_code(event);
+    auto *target = static_cast<lv_obj_t *>(lv_event_get_target(event));
+    if (code == LV_EVENT_READY && lv_obj_check_type(target, &lv_dropdown_class)) {
+        // LVGL reparents an open list outside its Settings page. Keep the
+        // existing session activity and banner behavior on the shared pages.
+        admin_surface_attach(lv_dropdown_get_list(target));
+        if (s_admin_banner != nullptr) lv_obj_move_foreground(s_admin_banner);
+    }
     if (code == LV_EVENT_CHILD_CREATED) {
         admin_surface_bubble_tree(static_cast<lv_obj_t *>(lv_event_get_param(event)));
     } else if (code == LV_EVENT_PRESSED || code == LV_EVENT_PRESSING || code == LV_EVENT_CLICKED ||
@@ -4049,63 +4060,14 @@ void admin_settings_open()
     s_admin_settings_open = true;
     s_quick_settings_open = false;
     s_last_app_before_settings = -1; // Keep the fixed app active beneath this opaque page.
-    lv_obj_t *content = system_page_push("Administrator settings");
+    lv_obj_t *content = system_page_push("Settings");
     if (content == nullptr) {
         s_admin_settings_open = false;
         admin_session_end(false);
         return;
     }
-    lv_obj_t *brightness_row = settings_row(content, "Brightness");
-    lv_obj_t *brightness = lv_slider_create(brightness_row);
-    lv_obj_set_size(brightness, kSettingsSliderWidth, kSettingsSliderHeight);
-    lv_obj_set_ext_click_area(brightness, kSettingsSliderClick);
-    lv_obj_align(brightness, LV_ALIGN_RIGHT_MID, -kSettingsSliderRightInset, 0);
-    lv_slider_set_range(brightness, kBrightnessUiMin, kBrightnessUiMax);
-    lv_slider_set_value(brightness, crystal_brightness_level(), LV_ANIM_OFF);
-    lv_obj_add_event_cb(brightness, [](lv_event_t *event) {
-        crystal_brightness_set(static_cast<uint8_t>(lv_slider_get_value(static_cast<lv_obj_t *>(lv_event_get_target(event)))));
-    }, LV_EVENT_VALUE_CHANGED, nullptr);
-    lv_obj_t *network = settings_row(content, "Wi-Fi", "Connect, disconnect, or forget networks");
-    lv_obj_add_event_cb(network, [](lv_event_t *) { settings_push_network(); }, LV_EVENT_CLICKED, nullptr);
-    lv_obj_t *diagnostics = settings_row(content, "Network diagnostics", "Connection and address details");
-    lv_obj_add_event_cb(diagnostics, [](lv_event_t *) { settings_push_connection_details(); }, LV_EVENT_CLICKED, nullptr);
-    lv_obj_t *sleep = settings_row(content, "Sleep timeout", nullptr);
-    lv_obj_t *sleep_value = lv_dropdown_create(sleep);
-    lv_dropdown_set_options(sleep_value, "Never\n1 minute\n2 minutes\n5 minutes\n15 minutes");
-    const uint16_t seconds[] = {0, 60, 120, 300, 900};
-    for (uint16_t i = 0; i < 5; ++i) if (crystal_power_off_seconds() == seconds[i]) lv_dropdown_set_selected(sleep_value, i);
-    lv_obj_set_width(sleep_value, kSettingsDropdownWidth);
-    lv_obj_align(sleep_value, LV_ALIGN_RIGHT_MID, 0, 0);
-    lv_obj_add_event_cb(sleep_value, [](lv_event_t *event) {
-        const auto code = lv_event_get_code(event);
-        if (code != LV_EVENT_READY && code != LV_EVENT_VALUE_CHANGED) return;
-        static const uint16_t values[] = {0, 60, 120, 300, 900};
-        auto *dropdown = static_cast<lv_obj_t *>(lv_event_get_target(event));
-        auto *list = lv_dropdown_get_list(dropdown);
-        if (list != nullptr) {
-            admin_surface_attach(list);
-            if (s_admin_banner != nullptr) lv_obj_move_foreground(s_admin_banner);
-        }
-        if (code == LV_EVENT_VALUE_CHANGED)
-            crystal_power_set_off_seconds(values[lv_dropdown_get_selected(dropdown)]);
-    }, LV_EVENT_ALL, nullptr);
-    ISystemInfo *info = hal().system_info;
-    char value[64] = "Unavailable";
-    (void)settings_row(content, "Firmware version", info && info->app_version() ? info->app_version() : "Unknown");
-    IWifi::IpConfig ip = {};
-    const auto ethernet = crystal_ethernet_info();
-    if (crystal_network_active_type() == CrystalNetworkType::Ethernet && ethernet.has_ip)
-        ip4addr_ntoa_r(reinterpret_cast<const ip4_addr_t *>(&ethernet.ip), value, sizeof(value));
-    else if (hal().wifi && hal().wifi->ip_config(&ip))
-        ip4addr_ntoa_r(reinterpret_cast<const ip4_addr_t *>(&ip.ip), value, sizeof(value));
-    else strlcpy(value, "Unavailable", sizeof(value));
-    (void)settings_row(content, "IP address", value);
-    if (info) {
-        snprintf(value, sizeof(value), "%lu seconds", static_cast<unsigned long>(info->uptime_seconds()));
-        (void)settings_row(content, "Uptime", value);
-    }
-    lv_obj_t *restart = settings_row(content, "Soft restart", "Restart after confirmation");
-    lv_obj_add_event_cb(restart, [](lv_event_t *) { open_restart_confirm(); }, LV_EVENT_CLICKED, nullptr);
+    s_root_settings_page = lv_obj_get_parent(content);
+    settings_populate_options(content);
     if (s_admin_banner != nullptr) lv_obj_move_foreground(s_admin_banner);
 }
 #endif
@@ -4639,6 +4601,35 @@ void crystal_shell_control_action_event(const CrystalControlAction *action)
 #endif
 }
 
+// Reuse Personal Settings controls, omitting kiosk-prohibited destinations.
+void settings_populate_options(lv_obj_t *content)
+{
+    IWifi *wifi = hal().wifi;
+    const char *network_summary = crystal_network_active_type() == CrystalNetworkType::Ethernet ? "Ethernet connected" :
+                                  wifi == nullptr || !wifi->enabled() ? "WiFi Off" :
+                                  wifi->connected() ? wifi->last_ssid() : "WiFi On - Not connected";
+    lv_obj_t *network = settings_row(content, "Network", network_summary);
+    s_root_network_row = network;
+    lv_obj_add_event_cb(network, [](lv_event_t *) { settings_push_network(); }, LV_EVENT_CLICKED, nullptr);
+    lv_obj_t *power = settings_row(content, "Display & Power", crystal_power_saving_enabled() ? "Energy Saving On" : "Energy Saving Off");
+    s_root_power_row = power;
+    lv_obj_add_event_cb(power, [](lv_event_t *) { settings_push_display_power(); }, LV_EVENT_CLICKED, nullptr);
+    lv_obj_t *sound = settings_row(content, "Sound", crystal_sound_alerts_enabled() ? "Alerts On" : "Alerts Off");
+    s_root_sound_row = sound;
+    lv_obj_add_event_cb(sound, [](lv_event_t *) { settings_push_sound(); }, LV_EVENT_CLICKED, nullptr);
+    lv_obj_t *region = settings_row(content, "Region & Time", current_timezone_label());
+    s_root_region_row = region;
+    lv_obj_add_event_cb(region, [](lv_event_t *) { settings_push_region_time(); }, LV_EVENT_CLICKED, nullptr);
+#if !CONFIG_CRYSTAL_MODE_KIOSK
+    lv_obj_t *manage = settings_row(content, "Manage Apps", "View installed and available apps");
+    lv_obj_add_event_cb(manage, [](lv_event_t *) { manage_apps_page_open(); }, LV_EVENT_CLICKED, nullptr);
+    lv_obj_t *developer = settings_row(content, "Developer Tools", "Local control panel and resource monitor");
+    lv_obj_add_event_cb(developer, [](lv_event_t *) { settings_push_developer_tools(); }, LV_EVENT_CLICKED, nullptr);
+#endif
+    lv_obj_t *system = settings_row(content, "System", hal().system_info != nullptr ? hal().system_info->app_version() : "About and status");
+    lv_obj_add_event_cb(system, [](lv_event_t *) { settings_push_system(); }, LV_EVENT_CLICKED, nullptr);
+}
+
 void settings_open()
 {
 #if CONFIG_CRYSTAL_MODE_KIOSK
@@ -4681,28 +4672,7 @@ void settings_open()
     }
     s_root_settings_page = lv_obj_get_parent(content);
     crystal_page_transition_bind_backdrop(s_root_settings_page, backdrop);
-    IWifi *wifi = hal().wifi;
-    const char *network_summary = crystal_network_active_type() == CrystalNetworkType::Ethernet ? "Ethernet connected" :
-                                  wifi == nullptr || !wifi->enabled() ? "WiFi Off" :
-                                  wifi->connected() ? wifi->last_ssid() : "WiFi On - Not connected";
-    lv_obj_t *network = settings_row(content, "Network", network_summary);
-    s_root_network_row = network;
-    lv_obj_add_event_cb(network, [](lv_event_t *) { settings_push_network(); }, LV_EVENT_CLICKED, nullptr);
-    lv_obj_t *power = settings_row(content, "Display & Power", crystal_power_saving_enabled() ? "Energy Saving On" : "Energy Saving Off");
-    s_root_power_row = power;
-    lv_obj_add_event_cb(power, [](lv_event_t *) { settings_push_display_power(); }, LV_EVENT_CLICKED, nullptr);
-    lv_obj_t *sound = settings_row(content, "Sound", crystal_sound_alerts_enabled() ? "Alerts On" : "Alerts Off");
-    s_root_sound_row = sound;
-    lv_obj_add_event_cb(sound, [](lv_event_t *) { settings_push_sound(); }, LV_EVENT_CLICKED, nullptr);
-    lv_obj_t *region = settings_row(content, "Region & Time", current_timezone_label());
-    s_root_region_row = region;
-    lv_obj_add_event_cb(region, [](lv_event_t *) { settings_push_region_time(); }, LV_EVENT_CLICKED, nullptr);
-    lv_obj_t *manage = settings_row(content, "Manage Apps", "View installed and available apps");
-    lv_obj_add_event_cb(manage, [](lv_event_t *) { manage_apps_page_open(); }, LV_EVENT_CLICKED, nullptr);
-    lv_obj_t *developer = settings_row(content, "Developer Tools", "Local control panel and resource monitor");
-    lv_obj_add_event_cb(developer, [](lv_event_t *) { settings_push_developer_tools(); }, LV_EVENT_CLICKED, nullptr);
-    lv_obj_t *system = settings_row(content, "System", hal().system_info != nullptr ? hal().system_info->app_version() : "About and status");
-    lv_obj_add_event_cb(system, [](lv_event_t *) { settings_push_system(); }, LV_EVENT_CLICKED, nullptr);
+    settings_populate_options(content);
 #endif
 }
 

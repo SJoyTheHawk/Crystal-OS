@@ -64,7 +64,9 @@ int main(){
     auto *gear=find_label(s_quick_panel,LV_SYMBOL_SETTINGS);assert(gear);
     click_text(s_quick_panel,LV_SYMBOL_SETTINGS);advance(600);
     assert(s_admin_settings_open && s_system_page_depth==1);
-    auto *brightness=find_label(s_system_page_stack[0],"Brightness");assert(brightness);
+    click_text(s_system_page_stack[0],"Display & Power");
+    assert(s_system_page_depth==2);
+    auto *brightness=find_label(s_system_page_stack[1],"Brightness");assert(brightness);
     auto *row=lv_obj_get_parent(brightness);
     auto *slider=lv_obj_get_child(row,-1);
     for(auto event : {LV_EVENT_PRESSED,LV_EVENT_PRESSING,LV_EVENT_CLICKED}){
@@ -72,6 +74,15 @@ int main(){
         lv_event_send(slider,event,nullptr);
         assert(!auth.session_expired());
     }
+    auto *dim_row=lv_obj_get_parent(find_label(s_system_page_stack[1],"Dim After"));
+    auto *dim=lv_obj_get_child(dim_row,-1);
+    lv_dropdown_open(dim);
+    auto *list=lv_dropdown_get_list(dim);assert(list);
+    backend.now+=179999;
+    lv_event_send(list,LV_EVENT_PRESSING,nullptr);
+    backend.now+=1;
+    assert(!auth.session_expired());
+    lv_dropdown_close(dim);
     // Adding a field after page creation must also register its activity.
     auto *late=lv_textarea_create(lv_obj_get_parent(row));
     backend.now+=1000;lv_event_send(late,LV_EVENT_PRESSING,nullptr);
@@ -96,7 +107,8 @@ int main(){
     admin_session_end(false);advance(600);
     assert(!s_quick_root && !s_quick_panel && !s_admin_tile);
     unlock();click_text(s_quick_panel,LV_SYMBOL_SETTINGS);advance(600);
-    click_text(s_system_page_stack[0],"Soft restart");
+    click_text(s_system_page_stack[0],"System");
+    click_text(s_system_page_stack[1],"Restart");
     assert(s_system_dialog && s_modal_open);
     backend.now+=180000;lv_timer_ready(s_admin_timer);lv_timer_handler();locked();
     unlock();crystal_shell_admin_sleep();locked();advance(600);

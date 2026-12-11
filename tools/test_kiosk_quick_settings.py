@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Exercise the production kiosk panel, PIN overlay and restricted page in LVGL."""
+"""Exercise the production kiosk panel, PIN overlay and shared Settings in LVGL."""
 import argparse
 from pathlib import Path
 import subprocess
@@ -8,6 +8,26 @@ from kiosk_admin_ui_test_support import build_ui
 from test_manage_apps_page import png_from_ppm
 
 CHECK = r'''
+void assert_settings_blocks_quick_settings(){
+    assert(s_system_page_depth && !s_quick_root);
+    auto *target=lv_obj_create(lv_layer_top());
+    lv_obj_add_event_cb(target,on_gesture_pressing,LV_EVENT_VALUE_CHANGED,nullptr);
+    ESP_Brookesia_GestureInfo_t pull;
+    pull.start_x=lv_disp_get_hor_res(nullptr)-10;pull.stop_y=kQuickPanelHeight;
+    pull.direction=ESP_BROOKESIA_GESTURE_DIR_DOWN;
+    // Include an already-owned swipe, as well as a fresh gesture.
+    for(auto owner : {CrystalGestureOwner::None,CrystalGestureOwner::QuickSettings}){
+        s_gesture_owner=owner;
+        lv_event_send(target,LV_EVENT_VALUE_CHANGED,&pull);
+        assert(s_gesture_owner==CrystalGestureOwner::App);
+        assert(!create_quick_settings());
+        release_quick_settings(pull);advance(600);
+        assert(!s_quick_root && !s_quick_settings_open);
+    }
+    s_gesture_owner=CrystalGestureOwner::None;
+    lv_obj_del(target);
+    assert(auth.session_active() && s_admin_banner);
+}
 int main(int argc,char **argv){
     initialize_display();
     auto *gestures=lv_obj_create(lv_layer_top());
@@ -87,15 +107,51 @@ int main(int argc,char **argv){
     click_text(s_quick_panel,LV_SYMBOL_SETTINGS);advance(600);
     assert(s_admin_settings_open && s_system_page_depth==1);
     auto *page=s_system_page_stack[0];
-    for(const char *label : {"Brightness","Wi-Fi","Network diagnostics","Sleep timeout","Firmware version","IP address","Uptime","Soft restart"})
+    for(const char *label : {"Settings","Network","Display & Power","Sound","Region & Time","System"})
         assert(find_label(page,label));
-    for(const char *label : {"Manage Apps","Developer Tools","Update","Language","Gestures"})
+    for(const char *label : {"Manage Apps","Developer Tools","Administrator settings","Network diagnostics","Sleep timeout","Soft restart"})
         assert(!find_label(page,label));
+    assert_settings_blocks_quick_settings();
     if(argc>1)snapshot((std::string(argv[1])+"-settings.ppm").c_str());
+    click_text(page,"Display & Power");
+    assert(s_system_page_depth==2);
+    auto *power=s_system_page_stack[1];
+    assert_settings_blocks_quick_settings();
+    auto *dim=lv_obj_get_child(lv_obj_get_parent(find_label(power,"Dim After")),-1);
+    lv_dropdown_open(dim);
+    assert_settings_blocks_quick_settings();
+    lv_dropdown_close(dim);
+    s_keyboard_open=true;
+    assert_settings_blocks_quick_settings();
+    s_keyboard_open=false;
+    for(const char *label : {"Brightness","Auto Dimming","Dim After","Screen Off After","Dim Brightness","Energy Saving","Battery"})
+        assert(find_label(power,label));
+    auto *brightness_row=lv_obj_get_parent(find_label(power,"Brightness"));
+    auto *brightness=lv_obj_get_child(brightness_row,-1);
+    lv_slider_set_value(brightness,42,LV_ANIM_OFF);
+    lv_event_send(brightness,LV_EVENT_VALUE_CHANGED,nullptr);
+    assert(brightness_level==42);
+    if(argc>1)snapshot((std::string(argv[1])+"-display-power.ppm").c_str());
+    system_page_pop();
+    click_text(page,"System");
+    assert(s_system_page_depth==2);
+    for(const char *label : {"Check for Updates","About","Device Status","Restart"})
+        assert(find_label(s_system_page_stack[1],label));
+    click_text(s_system_page_stack[1],"Restart");
+    assert(s_system_dialog && s_modal_open);
+    assert_settings_blocks_quick_settings();
+    system_dialog_close();
+    system_page_pop();
     close_settings_and_restore_app();
     assert(auth.session_active() && s_admin_banner && !s_system_page_depth);
     assert(!s_quick_root);
-    assert(create_quick_settings());lv_obj_set_y(s_quick_panel,s_quick_y_rest);
+    gestures=lv_obj_create(lv_layer_top());
+    lv_obj_add_event_cb(gestures,on_gesture_pressing,LV_EVENT_VALUE_CHANGED,nullptr);
+    lv_event_send(gestures,LV_EVENT_VALUE_CHANGED,&pull);
+    assert(s_quick_root && s_gesture_owner==CrystalGestureOwner::QuickSettings);
+    release_quick_settings(pull);advance(600);
+    lv_obj_del(gestures);
+    assert(s_quick_settings_open);
     click_text(s_quick_panel,"Sign out");
     assert(!auth.session_active() && !s_admin_banner && find_label(s_quick_panel,"Admin access"));
     assert(lv_obj_get_width(s_quick_panel)==kQuickPanelCompactWidth);

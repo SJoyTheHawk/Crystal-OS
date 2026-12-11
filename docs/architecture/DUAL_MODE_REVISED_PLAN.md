@@ -265,8 +265,24 @@ surface keeps the session active and the Admin mode banner visible. The full
 Personal Settings overlay (`settings_open()`) is never called in kiosk mode.
 
 **Status:** Implemented. Host panel and control-plane tests pass; P4 UI is
-user-accepted. Next change: add more existing Personal options to the
-administrator Settings page.
+user-accepted.
+
+**2026-12-12 intermediate override (user-requested):** Replace the narrow
+administrator page with Personal mode's exact option list and existing page
+callbacks first. Both entry paths now share `settings_populate_options()`.
+The root contains Network, Display & Power, Sound, Region & Time, Manage Apps,
+Developer Tools and System in Personal mode's order. Keep PIN/session behavior
+and existing backend guards; do not apply the plan's option filtering or other
+Settings changes in this increment. The user will switch AI models after this
+checkpoint. [Handoff and checks](../test-evidence/dual-mode/2026-12-12-personal-settings-override.md).
+
+**Subsequent Settings refinement (2026-12-12):** Reuse the shared Personal
+pages; omit only Manage Apps and Developer Tools in kiosk mode. Retain Location,
+timer sounds and Check for Updates. Block Quick Settings throughout the Settings
+page stack, restoring access after close without ending the admin session.
+Separate update feeds by board/mode/fixed app and compatibility validation are
+the next increment, not part of this UI change. The current shared stable feed
+and hard-coded S3 target do not establish kiosk OTA readiness.
 
 **Exit Criteria:**
 - [x] `create_quick_settings()` returns `true` in kiosk mode; panel contains two sliders and the Admin access tile

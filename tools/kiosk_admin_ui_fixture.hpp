@@ -39,6 +39,9 @@ static unsigned keyboard_hides=0, popped_pages=0, restart_requests=0;
 static size_t s_system_page_depth=0;
 static int s_last_app_before_settings=-1;
 static lv_obj_t *s_system_page_stack[4]={};
+static lv_obj_t *s_root_settings_page=nullptr,*s_root_network_row=nullptr;
+static lv_obj_t *s_root_power_row=nullptr,*s_root_sound_row=nullptr,*s_root_region_row=nullptr;
+static lv_obj_t *s_power_auto_dim_row=nullptr;
 static lv_coord_t s_quick_y_rest=0,s_quick_y_hidden=0;
 static void (*s_quick_after_close)()=nullptr;
 enum class CrystalGestureOwner {None,QuickSettings,Navigation,App};
@@ -65,6 +68,15 @@ void quick_bar_event(lv_event_t*){}
 static uint16_t off_seconds=60;
 uint16_t crystal_power_off_seconds(){return off_seconds;}
 void crystal_power_set_off_seconds(uint16_t value){off_seconds=value;}
+static uint16_t dim_seconds=30;
+static uint8_t dim_level=20;
+uint16_t crystal_power_dim_seconds(){return dim_seconds;}
+void crystal_power_set_dim_seconds(uint16_t value){dim_seconds=value;}
+uint8_t crystal_power_dim_level(){return dim_level;}
+void crystal_power_set_dim_level(uint8_t value){dim_level=value;}
+bool crystal_battery_cached(int*,bool*){return false;}
+bool crystal_sound_alerts_enabled(){return true;}
+const char *current_timezone_label(){return "Hong Kong (UTC+08:00)";}
 struct ISystemInfo {
     const char *app_version(){return "0.18.0";}
     uint32_t uptime_seconds(){return backend.now/1000;}
@@ -79,8 +91,10 @@ struct IWifi {
     bool set_enabled(bool){return true;}
 };
 static ISystemInfo system_info;
-struct Hal {ISystemInfo *system_info; IWifi *wifi;};
-Hal &hal(){static Hal h{&system_info,nullptr};return h;}
+struct Brightness {void set(uint8_t level){brightness_level=level;}};
+static Brightness brightness_device;
+struct Hal {ISystemInfo *system_info; IWifi *wifi; Brightness *brightness;};
+Hal &hal(){static Hal h{&system_info,nullptr,&brightness_device};return h;}
 using ip4_addr_t=uint32_t;
 char *ip4addr_ntoa_r(const ip4_addr_t *ip,char *out,int size){return const_cast<char*>(inet_ntop(AF_INET,ip,out,size));}
 enum class CrystalNetworkType {Ethernet,Wifi};
@@ -127,10 +141,22 @@ void system_page_pop(){
     assert(s_system_page_depth);
     crystal_keyboard_hide();
     lv_obj_del(s_system_page_stack[--s_system_page_depth]);
+    s_system_page_stack[s_system_page_depth]=nullptr;
+    if(!s_system_page_depth){
+        s_root_settings_page=s_root_network_row=s_root_power_row=nullptr;
+        s_root_sound_row=s_root_region_row=s_power_auto_dim_row=nullptr;
+    }
     ++popped_pages;
 }
 void settings_push_network(){system_page_push("Network");}
 void settings_push_connection_details(){system_page_push("Connection Details");}
+void settings_push_sound(){system_page_push("Sound");}
+void settings_push_region_time(){system_page_push("Region & Time");}
+void manage_apps_page_open(){system_page_push("Manage Apps");}
+void settings_push_developer_tools(){} // Existing kiosk entry guard.
+void settings_push_about(){system_page_push("About");}
+void settings_push_status(){system_page_push("Device Status");}
+int crystal_update_check(){return 0;}
 static bool power_saving=false,auto_dim=true;
 bool crystal_power_saving_enabled(){return power_saving;}
 void crystal_power_set_saving(bool enabled){power_saving=enabled;}

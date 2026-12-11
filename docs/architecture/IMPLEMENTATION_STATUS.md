@@ -17,8 +17,12 @@ configuration. P4 Kiosk/Personal and S3 Kiosk profile builds and host tests
 pass. The user accepted the P4 PIN and Quick Settings UI on 2026-12-12;
 hardware lockout/session boundaries, authenticated escape-path checks and S3
 device qualification remain open. Credential and session parameters were
-user-confirmed on 2026-12-11. Next change: add more existing Personal-mode
-options to administrator Settings. Rotation and night mode are deferred.
+user-confirmed on 2026-12-11. Administrator Settings now uses Personal mode's
+existing pages, with Manage Apps and Developer Tools omitted in kiosk mode.
+Quick Settings is blocked while Settings or its subpages are open. All other
+options remain, including Check for Updates; separate update feeds and
+board/mode/app compatibility validation are deferred to the next increment. See the [override handoff](../test-evidence/dual-mode/2026-12-12-personal-settings-override.md).
+Rotation and night mode are deferred.
 The existing host-only reader parser is retained; further
 reader software and UART integration are deferred.
 

@@ -67,6 +67,15 @@ session; host/build checks pass and the P4 UI was user-accepted on 2026-12-12.
 Remaining security and device qualification checks are recorded in the plan.
 Personal mode keeps its existing unrestricted Quick Settings and Settings behavior.
 
+**2026-12-12 intermediate checkpoint:** The user requested replacing the narrow
+administrator Settings page with Personal mode's existing options first, then
+stopping before plan-specific option changes. The implementation shares the
+Personal option builder and page callbacks behind the existing PIN/session
+entry. The subsequent refinement retains these shared pages, hiding only Manage Apps
+and Developer Tools in kiosk mode. Quick Settings cannot open while any
+Settings page is open. See the
+[override handoff](../test-evidence/dual-mode/2026-12-12-personal-settings-override.md).
+
 ### Agreed behavior (user-confirmed target)
 
 1. Kiosk Quick Settings exposes brightness and volume publicly.
@@ -144,11 +153,18 @@ Personal Settings controls:
 - Read-only system information (firmware version, IP, uptime)
 - Soft restart after a confirmation dialog
 
-The next increment is to expand these settings using more existing Personal
-mode options. The list above describes the current implementation.
+The list above describes the restricted page before the intermediate Personal
+Settings override. Apply the plan's final option choices in the next increment.
+
+Current Settings policy (2026-12-12): retain Network, Display & Power, Sound,
+Region & Time and System, including Location, timer sounds and Check for Updates.
+Reuse Personal controls and order. Closing Settings keeps the admin session.
+Separate board/mode/kiosk-app update feeds and compatibility checks are a
+following increment: the current updater still uses a shared stable feed and
+hard-coded S3 target, so kiosk update readiness is not established.
 
 Permanently blocked even while authenticated: Manage Apps, developer tools,
-OTA trigger from the public UI, language/gesture configuration, any launcher
+language/gesture configuration, any launcher
 or app-switch surface, and the LAN control API / USB installer (they stay
 disabled in kiosk builds regardless of session state).
 
