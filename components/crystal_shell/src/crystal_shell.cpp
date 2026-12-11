@@ -17,6 +17,7 @@
 #include "crystal_app.hpp"
 #include "crystal_ui.hpp"
 #include "crystal_control.hpp"
+#include "crystal_admin.hpp"
 #include "crystal_wifi_diagnostics.hpp"
 #include "crystal_core.hpp"
 #include "crystal_hal.hpp"
@@ -406,8 +407,16 @@ bool shell_consume_back();
 void close_settings_and_restore_app();
 void system_page_pop();
 void settings_button_feedback(lv_obj_t *button);
+void admin_surface_attach(lv_obj_t *root);
+void admin_pin_open();
+void admin_session_end(bool close_settings);
+void admin_settings_open();
+void admin_quick_controls_update(bool active);
+void admin_pin_close();
+void open_restart_confirm();
 
 namespace {
+void close_quick_settings(void (*then)());
 constexpr int kTopBand = 20;
 constexpr int kBottomBand = 24;
 // Home pill geometry. Width matches iOS's proportion: its indicator is 140pt on
@@ -606,7 +615,12 @@ constexpr uint32_t kTransitionMs = 180;
 constexpr uint32_t kCrossoverSettleMs = 250;
 constexpr uint32_t kQuickAnimMs = 200;
 #endif
-constexpr lv_coord_t kQuickPanelSize = 4 * kQuickCell + 3 * kQuickGap + 2 * kQuickPad;
+#if CONFIG_CRYSTAL_MODE_KIOSK
+constexpr lv_coord_t kQuickPanelCompactWidth = 2 * kQuickCell + kQuickGap + 2 * kQuickPad;
+constexpr lv_coord_t kQuickPanelCompactHeight = 4 * kQuickCell + 3 * kQuickGap + 2 * kQuickPad;
+#endif
+constexpr lv_coord_t kQuickPanelWidth = 4 * kQuickCell + 3 * kQuickGap + 2 * kQuickPad;
+constexpr lv_coord_t kQuickPanelHeight = kQuickPanelWidth;
 constexpr size_t kSystemPageDepthMax = 4;
 // An lv_anim ready callback runs inside lv_timer_handler, before the display is
 // refreshed, so the animation's final frame is still unpainted at that moment.
@@ -647,6 +661,22 @@ lv_obj_t *s_quick_panel = nullptr;
 lv_obj_t *s_quick_brightness = nullptr;
 lv_obj_t *s_quick_volume = nullptr;
 lv_obj_t *s_quick_wifi = nullptr;
+lv_obj_t *s_admin_tile = nullptr;
+lv_obj_t *s_admin_settings_tile = nullptr;
+lv_obj_t *s_admin_signout_tile = nullptr;
+lv_obj_t *s_admin_energy_tile = nullptr;
+lv_obj_t *s_admin_auto_dim_tile = nullptr;
+lv_obj_t *s_admin_wifi_tile = nullptr;
+lv_obj_t *s_admin_banner = nullptr;
+lv_obj_t *s_admin_pin_overlay = nullptr;
+lv_obj_t *s_admin_pin_dots = nullptr;
+lv_obj_t *s_admin_pin_status = nullptr;
+lv_timer_t *s_admin_timer = nullptr;
+lv_timer_t *s_admin_lockout_timer = nullptr;
+char s_admin_pin_digits[7] = {};
+unsigned s_admin_pin_length = 0;
+bool s_admin_settings_open = false;
+bool s_kiosk_app_available = true;
 lv_obj_t *s_wifi_dialog = nullptr;
 lv_obj_t *s_system_dialog = nullptr;
 lv_obj_t *s_manage_apps_page = nullptr;
@@ -711,6 +741,7 @@ lv_coord_t s_quick_y_hidden = 0;
 bool s_quick_settling = false;
 bool s_quick_closing = false;
 static lv_coord_t s_quick_cols[] = {kQuickCell, kQuickCell, kQuickCell, kQuickCell, LV_GRID_TEMPLATE_LAST};
+static lv_coord_t s_quick_compact_cols[] = {kQuickCell, kQuickCell, LV_GRID_TEMPLATE_LAST};
 static lv_coord_t s_quick_rows[] = {kQuickCell, kQuickCell, kQuickCell, kQuickCell, LV_GRID_TEMPLATE_LAST};
 
 enum class CardTransitionPhase {
@@ -749,6 +780,12 @@ void quick_snapshot_cleanup(lv_timer_t *timer)
             s_quick_brightness = nullptr;
             s_quick_volume = nullptr;
             s_quick_wifi = nullptr;
+            s_admin_tile = nullptr;
+            s_admin_settings_tile = nullptr;
+            s_admin_signout_tile = nullptr;
+            s_admin_energy_tile = nullptr;
+            s_admin_auto_dim_tile = nullptr;
+            s_admin_wifi_tile = nullptr;
             s_wifi_dialog = nullptr;
             crystal_keyboard_set_state_cb(nullptr, nullptr);
             s_quick_catcher = nullptr;
@@ -776,6 +813,10 @@ void quick_anim_ready(lv_anim_t *anim)
     s_quick_settling = false;
     if (s_quick_closing) {
         s_quick_settings_open = false;
+#if CONFIG_CRYSTAL_MODE_KIOSK
+        // Closing the panel only hides the controls. The RAM-only admin
+        // session remains governed by its idle and absolute timers.
+#endif
         lv_timer_create(quick_snapshot_cleanup, 1, s_quick_root);
     } else if (s_quick_catcher == nullptr) {
         s_quick_catcher = lv_obj_create(s_quick_root);
@@ -785,10 +826,7 @@ void quick_anim_ready(lv_anim_t *anim)
         lv_obj_set_style_border_width(s_quick_catcher, 0, 0);
         lv_obj_add_event_cb(s_quick_catcher, [](lv_event_t *) {
             if (s_gesture_owner == CrystalGestureOwner::QuickSettings || s_quick_settling) return;
-            lv_anim_t a; lv_anim_init(&a); lv_anim_set_var(&a, s_quick_panel);
-            lv_anim_set_exec_cb(&a, quick_anim_y); lv_anim_set_values(&a, lv_obj_get_y(s_quick_panel), s_quick_y_hidden);
-            lv_anim_set_time(&a, kQuickAnimMs); lv_anim_set_path_cb(&a, lv_anim_path_ease_out);
-            lv_anim_set_ready_cb(&a, quick_anim_ready); s_quick_settling = true; s_quick_closing = true; lv_anim_start(&a);
+            close_quick_settings(nullptr);
         }, LV_EVENT_CLICKED, nullptr);
         lv_obj_move_background(s_quick_catcher);
         s_quick_settings_open = true;
@@ -828,6 +866,9 @@ void quick_bar_event(lv_event_t *event)
 
 void close_quick_settings(void (*then)())
 {
+#if CONFIG_CRYSTAL_MODE_KIOSK
+    admin_pin_close();
+#endif
     if (s_quick_panel == nullptr) { if (then != nullptr) then(); return; }
     s_quick_after_close = then;
     lv_anim_t a; lv_anim_init(&a); lv_anim_set_var(&a, s_quick_panel);
@@ -888,8 +929,8 @@ void quick_tile_set_text(lv_obj_t *tile, const char *text)
 bool create_quick_settings()
 {
 #if CONFIG_CRYSTAL_MODE_KIOSK
-    return false;
-#else
+    if (!s_kiosk_app_available) return false;
+#endif
     if (s_quick_root != nullptr) return true;
     s_quick_root = lv_obj_create(lv_layer_top());
     if (s_quick_root == nullptr) return false;
@@ -898,7 +939,11 @@ bool create_quick_settings()
     lv_obj_move_foreground(s_quick_root);
     lv_obj_set_size(s_quick_root, lv_disp_get_hor_res(nullptr), lv_disp_get_ver_res(nullptr));
     s_quick_y_rest = active_app_area().y1 + kQuickGapTop;
-    s_quick_y_hidden = s_quick_y_rest - kQuickPanelSize;
+#if CONFIG_CRYSTAL_MODE_KIOSK
+    s_quick_y_hidden = s_quick_y_rest - (crystal_admin_session_active() ? kQuickPanelHeight : kQuickPanelCompactHeight);
+#else
+    s_quick_y_hidden = s_quick_y_rest - kQuickPanelHeight;
+#endif
     lv_obj_set_pos(s_quick_root, 0, 0);
     lv_obj_set_style_bg_opa(s_quick_root, LV_OPA_TRANSP, 0);
     lv_obj_set_style_border_width(s_quick_root, 0, 0);
@@ -908,8 +953,15 @@ bool create_quick_settings()
     lv_obj_clear_flag(s_quick_root, LV_OBJ_FLAG_SCROLLABLE);
 
     s_quick_panel = lv_obj_create(s_quick_root);
-    lv_obj_set_size(s_quick_panel, kQuickPanelSize, kQuickPanelSize);
-    lv_obj_set_pos(s_quick_panel, lv_disp_get_hor_res(nullptr) - kQuickPanelSize - kQuickMargin, s_quick_y_hidden);
+#if CONFIG_CRYSTAL_MODE_KIOSK
+    const lv_coord_t initial_panel_width = crystal_admin_session_active() ? kQuickPanelWidth : kQuickPanelCompactWidth;
+    const lv_coord_t initial_panel_height = crystal_admin_session_active() ? kQuickPanelHeight : kQuickPanelCompactHeight;
+#else
+    const lv_coord_t initial_panel_width = kQuickPanelWidth;
+    const lv_coord_t initial_panel_height = kQuickPanelHeight;
+#endif
+    lv_obj_set_size(s_quick_panel, initial_panel_width, initial_panel_height);
+    lv_obj_set_pos(s_quick_panel, lv_disp_get_hor_res(nullptr) - initial_panel_width - kQuickMargin, s_quick_y_hidden);
     lv_obj_set_style_bg_color(s_quick_panel, lv_color_hex(0x20242c), 0);
     lv_obj_set_style_bg_opa(s_quick_panel, LV_OPA_COVER, 0);
     lv_obj_set_style_bg_grad_color(s_quick_panel, lv_color_hex(0x1b1e24), 0);
@@ -923,7 +975,11 @@ bool create_quick_settings()
     lv_obj_clear_flag(s_quick_panel, LV_OBJ_FLAG_SCROLLABLE);
     lv_obj_set_scrollbar_mode(s_quick_panel, LV_SCROLLBAR_MODE_OFF);
     lv_obj_set_layout(s_quick_panel, LV_LAYOUT_GRID);
+#if CONFIG_CRYSTAL_MODE_KIOSK
+    lv_obj_set_grid_dsc_array(s_quick_panel, crystal_admin_session_active() ? s_quick_cols : s_quick_compact_cols, s_quick_rows);
+#else
     lv_obj_set_grid_dsc_array(s_quick_panel, s_quick_cols, s_quick_rows);
+#endif
     lv_obj_set_style_pad_row(s_quick_panel, kQuickGap, 0);
     lv_obj_set_style_pad_column(s_quick_panel, kQuickGap, 0);
 
@@ -948,6 +1004,7 @@ bool create_quick_settings()
         quick_tile_set_text(obj, text);
         return obj;
     };
+#if !CONFIG_CRYSTAL_MODE_KIOSK
     char wifi_text[64] = {};
     wifi_tile_text(wifi_text, sizeof(wifi_text));
     s_quick_wifi = tile(wifi_text, LV_GRID_ALIGN_STRETCH, 0, 2, 0, 2);
@@ -970,6 +1027,31 @@ bool create_quick_settings()
     lv_obj_set_style_text_opa(lv_obj_get_child(bt, 1), LV_OPA_40, 0);
     lv_obj_set_style_text_opa(lv_obj_get_child(bt, 2), LV_OPA_40, 0);
 #endif
+#else
+    s_admin_tile = tile(crystal_admin_session_active() ? "Sign out" : "Admin access", LV_GRID_ALIGN_STRETCH, 0, 2, 0, 2);
+#if CONFIG_IDF_TARGET_ESP32P4
+    lv_obj_set_style_text_font(lv_obj_get_child(s_admin_tile, 0), kQuickTileFont, 0);
+#endif
+    lv_obj_add_event_cb(s_admin_tile, [](lv_event_t *) {
+        if (crystal_admin_session_active()) admin_session_end(false);
+        else admin_pin_open();
+    }, LV_EVENT_CLICKED, nullptr);
+    char wifi_text[64] = {};
+    wifi_tile_text(wifi_text, sizeof(wifi_text));
+    s_admin_wifi_tile = tile(wifi_text, LV_GRID_ALIGN_STRETCH, 2, 2, 0, 2);
+    if (hal().wifi != nullptr && hal().wifi->enabled()) lv_obj_add_state(s_admin_wifi_tile, LV_STATE_CHECKED);
+    lv_obj_add_flag(s_admin_wifi_tile, LV_OBJ_FLAG_HIDDEN);
+    lv_obj_add_event_cb(s_admin_wifi_tile, [](lv_event_t *) {
+        if (!crystal_admin_session_active() || hal().wifi == nullptr) return;
+        const bool enabled = !hal().wifi->enabled();
+        hal().wifi->set_enabled(enabled);
+        if (enabled) lv_obj_add_state(s_admin_wifi_tile, LV_STATE_CHECKED);
+        else lv_obj_clear_state(s_admin_wifi_tile, LV_STATE_CHECKED);
+        char text[64] = {};
+        wifi_tile_text(text, sizeof(text));
+        quick_tile_set_text(s_admin_wifi_tile, text);
+    }, LV_EVENT_SHORT_CLICKED, nullptr);
+#endif
     s_quick_brightness = lv_bar_create(s_quick_panel); lv_obj_set_grid_cell(s_quick_brightness, LV_GRID_ALIGN_STRETCH, 0, 1, LV_GRID_ALIGN_STRETCH, 2, 2); lv_obj_set_style_radius(s_quick_brightness, 18, 0); lv_obj_set_style_bg_color(s_quick_brightness, lv_color_hex(0xffffff), LV_PART_MAIN); lv_obj_set_style_bg_opa(s_quick_brightness, 31, LV_PART_MAIN); lv_obj_set_style_bg_color(s_quick_brightness, lv_color_hex(0x3b82f6), LV_PART_INDICATOR); lv_obj_set_style_bg_opa(s_quick_brightness, LV_OPA_COVER, LV_PART_INDICATOR); lv_obj_set_style_radius(s_quick_brightness, 18, LV_PART_MAIN); lv_obj_set_style_radius(s_quick_brightness, 18, LV_PART_INDICATOR); lv_bar_set_range(s_quick_brightness, kBrightnessUiMin, kBrightnessUiMax); lv_bar_set_value(s_quick_brightness, crystal_brightness_level(), LV_ANIM_OFF); lv_obj_add_event_cb(s_quick_brightness, quick_bar_event, LV_EVENT_ALL, nullptr);
     // The bundled font has no sun glyph, so draw a native icon without
     // theme styles. Its bottom alignment matches the volume symbol exactly.
@@ -988,9 +1070,19 @@ bool create_quick_settings()
     lv_obj_t *leaf_left = lv_obj_create(energy_leaf); lv_obj_remove_style_all(leaf_left); lv_obj_set_size(leaf_left, quick_icon_px(7), quick_icon_px(12)); lv_obj_set_pos(leaf_left, quick_icon_px(3), quick_icon_px(2)); lv_obj_set_style_bg_color(leaf_left, lv_color_hex(0x9be15b), 0); lv_obj_set_style_bg_opa(leaf_left, LV_OPA_COVER, 0); lv_obj_set_style_radius(leaf_left, LV_RADIUS_CIRCLE, 0); lv_obj_set_style_transform_angle(leaf_left, 350, 0); lv_obj_clear_flag(leaf_left, LV_OBJ_FLAG_CLICKABLE | LV_OBJ_FLAG_SCROLLABLE);
     lv_obj_t *leaf_right = lv_obj_create(energy_leaf); lv_obj_remove_style_all(leaf_right); lv_obj_set_size(leaf_right, quick_icon_px(7), quick_icon_px(12)); lv_obj_set_pos(leaf_right, quick_icon_px(9), quick_icon_px(2)); lv_obj_set_style_bg_color(leaf_right, lv_color_hex(0x70bd43), 0); lv_obj_set_style_bg_opa(leaf_right, LV_OPA_COVER, 0); lv_obj_set_style_radius(leaf_right, LV_RADIUS_CIRCLE, 0); lv_obj_set_style_transform_angle(leaf_right, 550, 0); lv_obj_clear_flag(leaf_right, LV_OBJ_FLAG_CLICKABLE | LV_OBJ_FLAG_SCROLLABLE);
     if (crystal_power_saving_enabled()) lv_obj_add_state(energy, LV_STATE_CHECKED);
-    lv_obj_add_event_cb(energy, [](lv_event_t *e) { lv_obj_t *obj = static_cast<lv_obj_t *>(lv_event_get_target(e)); const bool on = !lv_obj_has_state(obj, LV_STATE_CHECKED); if (on) lv_obj_add_state(obj, LV_STATE_CHECKED); else lv_obj_clear_state(obj, LV_STATE_CHECKED); crystal_power_set_saving(on); }, LV_EVENT_CLICKED, nullptr);
+    lv_obj_add_event_cb(energy, [](lv_event_t *e) {
+#if CONFIG_CRYSTAL_MODE_KIOSK
+        if (!crystal_admin_session_active()) return;
+#endif
+        lv_obj_t *obj = static_cast<lv_obj_t *>(lv_event_get_target(e)); const bool on = !lv_obj_has_state(obj, LV_STATE_CHECKED); if (on) lv_obj_add_state(obj, LV_STATE_CHECKED); else lv_obj_clear_state(obj, LV_STATE_CHECKED); crystal_power_set_saving(on); }, LV_EVENT_CLICKED, nullptr);
     lv_obj_t *gear = tile(LV_SYMBOL_SETTINGS, LV_GRID_ALIGN_STRETCH, 3, 1, 2, 1);
-    lv_obj_add_event_cb(gear, [](lv_event_t *) { close_quick_settings(settings_open); }, LV_EVENT_CLICKED, nullptr);
+    lv_obj_add_event_cb(gear, [](lv_event_t *) {
+#if CONFIG_CRYSTAL_MODE_KIOSK
+        if (crystal_admin_session_active()) close_quick_settings(admin_settings_open);
+#else
+        close_quick_settings(settings_open);
+#endif
+    }, LV_EVENT_CLICKED, nullptr);
     // Auto Dimming. Sun outline plus rays and an "A", drawn natively for the same
     // reason as the brightness sun and the energy leaf: the bundled font has no
     // sun glyph. Monochrome to match the other tiles; the leaf is deliberately
@@ -1011,16 +1103,26 @@ bool create_quick_settings()
 #endif
     if (crystal_power_auto_dim_enabled()) lv_obj_add_state(auto_dim, LV_STATE_CHECKED);
     lv_obj_add_event_cb(auto_dim, [](lv_event_t *e) {
+#if CONFIG_CRYSTAL_MODE_KIOSK
+        if (!crystal_admin_session_active()) return;
+#endif
         lv_obj_t *obj = static_cast<lv_obj_t *>(lv_event_get_target(e));
         const bool on = !lv_obj_has_state(obj, LV_STATE_CHECKED);
         if (on) lv_obj_add_state(obj, LV_STATE_CHECKED);
         else lv_obj_clear_state(obj, LV_STATE_CHECKED);
         crystal_power_set_auto_dim(on);
     }, LV_EVENT_CLICKED, nullptr);
+#if CONFIG_CRYSTAL_MODE_KIOSK
+    s_admin_energy_tile = energy;
+    s_admin_settings_tile = gear;
+    s_admin_auto_dim_tile = auto_dim;
+    admin_surface_attach(s_quick_root);
+    admin_quick_controls_update(crystal_admin_session_active());
+    if (s_admin_banner != nullptr) lv_obj_move_foreground(s_admin_banner);
+#endif
     s_quick_settings_open = true;
     crystal_app_cancel_button_focus();
     return true;
-#endif
 }
 
 void update_quick_settings(const ESP_Brookesia_GestureInfo_t &info)
@@ -1036,7 +1138,7 @@ void release_quick_settings(const ESP_Brookesia_GestureInfo_t &info)
 {
     if (s_quick_root == nullptr) return;
     const lv_coord_t offset = static_cast<lv_coord_t>(lv_obj_get_y(s_quick_panel) - s_quick_y_hidden);
-    const bool open = (info.stop_y - info.start_y) > kQuickPanelSize / 2 || offset > kQuickPanelSize / 2;
+    const bool open = (info.stop_y - info.start_y) > kQuickPanelHeight / 2 || offset > kQuickPanelHeight / 2;
     lv_anim_t animation; lv_anim_init(&animation); lv_anim_set_var(&animation, s_quick_panel);
     lv_anim_set_exec_cb(&animation, quick_anim_y); lv_anim_set_values(&animation, lv_obj_get_y(s_quick_panel), open ? s_quick_y_rest : s_quick_y_hidden);
     lv_anim_set_time(&animation, kQuickAnimMs); lv_anim_set_path_cb(&animation, lv_anim_path_ease_out); lv_anim_set_ready_cb(&animation, quick_anim_ready); s_quick_settling = true; s_quick_closing = !open; lv_anim_start(&animation);
@@ -2034,12 +2136,25 @@ void on_gesture_pressing(lv_event_t *event)
         return;
     }
 #if CONFIG_CRYSTAL_MODE_KIOSK
-    // Swallow system navigation gestures while leaving ordinary in-app touch
-    // gestures available to the fixed app.
+    if (s_modal_open || s_keyboard_open || !s_kiosk_app_available) {
+        s_gesture_owner = CrystalGestureOwner::App;
+        return;
+    }
     const lv_coord_t screen_height = lv_disp_get_ver_res(nullptr);
+    if (s_gesture_owner == CrystalGestureOwner::QuickSettings) {
+        update_quick_settings(*info);
+        return;
+    }
     const bool top_pull = info->start_y < kTopBand &&
         info->start_x >= lv_disp_get_hor_res(nullptr) - kQuickCornerWidth &&
         info->direction == ESP_BROOKESIA_GESTURE_DIR_DOWN;
+    if (top_pull) {
+        if (create_quick_settings()) {
+            lv_obj_move_foreground(s_quick_root);
+            if (s_admin_banner != nullptr) lv_obj_move_foreground(s_admin_banner);
+            update_quick_settings(*info);
+        }
+    }
     const bool bottom_home = info->start_y >= screen_height - kBottomBand &&
         info->direction == ESP_BROOKESIA_GESTURE_DIR_UP;
     // The only foreground app is fixed in kiosk mode, so edge swipes remain
@@ -2179,9 +2294,6 @@ void on_gesture_release(lv_event_t *event)
 #endif
     }
     if (owner == CrystalGestureOwner::QuickSettings && info != nullptr) {
-#if CONFIG_CRYSTAL_MODE_KIOSK
-        return;
-#else
         lv_area_t panel_area{};
         if (s_quick_panel != nullptr) lv_obj_get_coords(s_quick_panel, &panel_area);
         const bool inside_panel = s_quick_catcher != nullptr && s_quick_panel != nullptr &&
@@ -2191,7 +2303,6 @@ void on_gesture_release(lv_event_t *event)
         if (!s_quick_settings_open) (void)create_quick_settings();
         release_quick_settings(*info);
         return;
-#endif
     }
     if (owner != CrystalGestureOwner::AppSwitch || info == nullptr || s_phone == nullptr || s_switching ||
             s_phone->getManager().getActiveApp() == nullptr) {
@@ -2297,6 +2408,28 @@ bool crystal_shell_init(ESP_Brookesia_Phone *phone)
     }
     return phone->getManager().getActiveApp() != nullptr && init_indicator_overlay();
 }
+
+#if CONFIG_CRYSTAL_MODE_KIOSK
+void crystal_shell_admin_session_end()
+{
+    s_kiosk_app_available = false;
+    admin_session_end(true);
+    admin_pin_close();
+    close_quick_settings(nullptr);
+}
+
+void crystal_shell_admin_surface_attach(lv_obj_t *root)
+{
+    if (crystal_admin_session_active()) admin_surface_attach(root);
+}
+
+void crystal_shell_admin_sleep()
+{
+    admin_session_end(true);
+    admin_pin_close();
+    close_quick_settings(nullptr);
+}
+#endif
 
 // Centred on the display while the keyboard is away, lifted clear of the band
 // while it is up. Offsets are measured from the parent rather than assumed,
@@ -2508,6 +2641,16 @@ void wifi_tile_text(char *out, size_t size)
     }
 }
 
+void quick_wifi_tile_refresh(lv_obj_t *tile)
+{
+    if (tile == nullptr) return;
+    if (hal().wifi != nullptr && hal().wifi->enabled()) lv_obj_add_state(tile, LV_STATE_CHECKED);
+    else lv_obj_clear_state(tile, LV_STATE_CHECKED);
+    char text[64] = {};
+    wifi_tile_text(text, sizeof(text));
+    quick_tile_set_text(tile, text);
+}
+
 void system_page_pop();
 void settings_push_network();
 void settings_push_display_power();
@@ -2539,6 +2682,9 @@ lv_obj_t *system_page_push(const char *title)
     const lv_area_t area = active_app_area();
     lv_obj_t *page = lv_obj_create(lv_layer_top());
     if (page == nullptr) return nullptr;
+#if CONFIG_CRYSTAL_MODE_KIOSK
+    if (crystal_admin_session_active()) admin_surface_attach(page);
+#endif
     lv_obj_set_size(page, lv_area_get_width(&area), lv_area_get_height(&area));
     lv_obj_set_pos(page, area.x1, area.y1);
     lv_obj_set_style_bg_color(page, lv_color_hex(crystal_visual_style().background), 0);
@@ -2624,6 +2770,13 @@ lv_obj_t *system_page_push(const char *title)
     // Immediate mode covers the parent in this same LVGL dispatch. The helper
     // also keeps ownership correct if an animated transition is used later.
     crystal_page_transition_enter(page, covered_page);
+    if (s_admin_banner != nullptr && crystal_admin_session_active()) {
+        lv_obj_move_foreground(s_admin_banner);
+    }
+#if CONFIG_CRYSTAL_MODE_KIOSK
+    if (s_admin_banner != nullptr && crystal_admin_session_active())
+        lv_obj_move_foreground(s_admin_banner);
+#endif
     return content;
 }
 
@@ -2719,6 +2872,14 @@ void system_page_pop()
 void close_settings_and_restore_app()
 {
     if (s_system_page_depth == 0) return;
+#if CONFIG_CRYSTAL_MODE_KIOSK
+    const bool closing_admin_page = s_admin_settings_open;
+    if (s_admin_settings_open && s_system_dialog != nullptr) {
+        lv_obj_del(s_system_dialog);
+        s_system_dialog = nullptr;
+    }
+    crystal_shell_set_modal_open(false);
+#endif
     ESP_LOGI(TAG, "Closing all %zu Settings pages", s_system_page_depth);
     while (s_system_page_depth > 0) system_page_pop();
 
@@ -2730,6 +2891,9 @@ void close_settings_and_restore_app()
         update_home_pill();
     }
     s_last_app_before_settings = -1;
+#if CONFIG_CRYSTAL_MODE_KIOSK
+    if (closing_admin_page) s_admin_settings_open = false;
+#endif
 }
 
 lv_obj_t *settings_row(lv_obj_t *parent, const char *label, const char *summary = nullptr)
@@ -3574,6 +3738,378 @@ void settings_push_status()
     lv_obj_add_event_cb(refresh, [](lv_event_t *) { system_page_pop(); settings_push_status(); }, LV_EVENT_CLICKED, nullptr);
 }
 
+#if CONFIG_CRYSTAL_MODE_KIOSK
+void admin_surface_bubble_tree(lv_obj_t *obj)
+{
+    if (obj == nullptr) return;
+    lv_obj_add_flag(obj, LV_OBJ_FLAG_EVENT_BUBBLE);
+    for (uint32_t i = 0; i < lv_obj_get_child_cnt(obj); ++i)
+        admin_surface_bubble_tree(lv_obj_get_child(obj, static_cast<int32_t>(i)));
+}
+
+void admin_surface_event(lv_event_t *event)
+{
+    const auto code = lv_event_get_code(event);
+    if (code == LV_EVENT_CHILD_CREATED) {
+        admin_surface_bubble_tree(static_cast<lv_obj_t *>(lv_event_get_param(event)));
+    } else if (code == LV_EVENT_PRESSED || code == LV_EVENT_PRESSING || code == LV_EVENT_CLICKED ||
+               code == LV_EVENT_VALUE_CHANGED || code == LV_EVENT_READY) {
+        crystal_admin_touch();
+    }
+}
+
+void admin_surface_attach(lv_obj_t *root)
+{
+    if (root == nullptr) return;
+    admin_surface_bubble_tree(root);
+    lv_obj_remove_event_cb(root, admin_surface_event);
+    lv_obj_add_event_cb(root, admin_surface_event, LV_EVENT_ALL, nullptr);
+}
+
+void admin_tile_label(const char *text)
+{
+    if (s_admin_tile == nullptr || lv_obj_get_child_cnt(s_admin_tile) == 0) return;
+    lv_label_set_text(lv_obj_get_child(s_admin_tile, 0), text);
+}
+
+void admin_quick_controls_update(bool active)
+{
+    admin_tile_label(active ? "Sign out" : "Admin access");
+    for (lv_obj_t *control : {s_admin_energy_tile, s_admin_auto_dim_tile, s_admin_wifi_tile, s_admin_settings_tile}) {
+        if (control == nullptr) continue;
+        if (active) lv_obj_clear_flag(control, LV_OBJ_FLAG_HIDDEN);
+        else lv_obj_add_flag(control, LV_OBJ_FLAG_HIDDEN);
+    }
+    if (s_quick_panel != nullptr) {
+        const lv_coord_t width = active ? kQuickPanelWidth : kQuickPanelCompactWidth;
+        const lv_coord_t height = active ? kQuickPanelHeight : kQuickPanelCompactHeight;
+        lv_obj_set_grid_dsc_array(s_quick_panel, active ? s_quick_cols : s_quick_compact_cols, s_quick_rows);
+        lv_obj_set_size(s_quick_panel, width, height);
+        lv_obj_set_style_width(s_quick_panel, width, 0);
+        lv_obj_set_style_height(s_quick_panel, height, 0);
+        lv_obj_update_layout(s_quick_panel);
+        lv_obj_set_x(s_quick_panel, lv_disp_get_hor_res(nullptr) - width - kQuickMargin);
+        if (s_admin_tile != nullptr) lv_obj_set_grid_cell(s_admin_tile, LV_GRID_ALIGN_STRETCH, 0, 2, LV_GRID_ALIGN_STRETCH, 0, 2);
+        if (s_admin_wifi_tile != nullptr) lv_obj_set_grid_cell(s_admin_wifi_tile, LV_GRID_ALIGN_STRETCH, 2, 2, LV_GRID_ALIGN_STRETCH, 0, 2);
+        if (s_admin_energy_tile != nullptr) lv_obj_set_grid_cell(s_admin_energy_tile, LV_GRID_ALIGN_STRETCH, 2, 1, LV_GRID_ALIGN_STRETCH, 2, 1);
+        if (s_admin_settings_tile != nullptr) lv_obj_set_grid_cell(s_admin_settings_tile, LV_GRID_ALIGN_STRETCH, 3, 1, LV_GRID_ALIGN_STRETCH, 2, 1);
+        if (s_admin_auto_dim_tile != nullptr) lv_obj_set_grid_cell(s_admin_auto_dim_tile, LV_GRID_ALIGN_STRETCH, 2, 1, LV_GRID_ALIGN_STRETCH, 3, 1);
+        s_quick_y_hidden = s_quick_y_rest - height;
+        lv_obj_set_y(s_quick_panel, s_quick_settings_open ? s_quick_y_rest : s_quick_y_hidden);
+    }
+    if (s_admin_wifi_tile != nullptr && active) {
+        char text[64] = {};
+        wifi_tile_text(text, sizeof(text));
+        quick_tile_set_text(s_admin_wifi_tile, text);
+        if (hal().wifi != nullptr && hal().wifi->enabled()) lv_obj_add_state(s_admin_wifi_tile, LV_STATE_CHECKED);
+        else lv_obj_clear_state(s_admin_wifi_tile, LV_STATE_CHECKED);
+    }
+}
+
+void admin_session_end(bool close_settings)
+{
+    if (close_settings && s_system_page_depth != 0) {
+        close_settings_and_restore_app();
+    }
+    if (s_admin_timer != nullptr) { lv_timer_del(s_admin_timer); s_admin_timer = nullptr; }
+    if (s_admin_lockout_timer != nullptr) { lv_timer_del(s_admin_lockout_timer); s_admin_lockout_timer = nullptr; }
+    crystal_admin_sign_out();
+    s_admin_settings_open = false;
+    if (s_admin_banner != nullptr) { lv_obj_del(s_admin_banner); s_admin_banner = nullptr; }
+    admin_quick_controls_update(false);
+    if (s_quick_root != nullptr && !s_quick_closing) s_quick_settings_open = true;
+}
+
+void admin_session_timer(lv_timer_t *timer)
+{
+    if (!crystal_admin_session_active() || crystal_admin_session_expired()) {
+        s_admin_timer = nullptr;
+        lv_timer_del(timer);
+        if (s_admin_settings_open) close_settings_and_restore_app();
+        admin_session_end(false);
+    }
+}
+
+void admin_banner_show()
+{
+    if (s_admin_banner != nullptr) lv_obj_del(s_admin_banner);
+    s_admin_banner = lv_obj_create(lv_layer_top());
+    if (s_admin_banner == nullptr) return;
+    lv_obj_remove_style_all(s_admin_banner);
+    lv_obj_set_size(s_admin_banner, LV_PCT(100), 38);
+    lv_obj_set_pos(s_admin_banner, 0, 0);
+    lv_obj_set_style_bg_color(s_admin_banner, lv_color_hex(0x9a3412), 0);
+    lv_obj_set_style_bg_opa(s_admin_banner, LV_OPA_COVER, 0);
+    lv_obj_add_flag(s_admin_banner, LV_OBJ_FLAG_IGNORE_LAYOUT);
+    lv_obj_clear_flag(s_admin_banner, LV_OBJ_FLAG_CLICKABLE | LV_OBJ_FLAG_SCROLLABLE);
+    lv_obj_t *label = lv_label_create(s_admin_banner);
+    lv_label_set_text(label, "Admin mode — active");
+    lv_obj_set_style_text_color(label, lv_color_white(), 0);
+    static lv_font_t banner_font = lv_font_montserrat_20;
+    banner_font.get_glyph_dsc = [](const lv_font_t *, lv_font_glyph_dsc_t *out,
+                                  uint32_t letter, uint32_t next) -> bool {
+        if (letter != 0x2014) return lv_font_montserrat_20.get_glyph_dsc(&lv_font_montserrat_20, out, letter, next);
+        *out = {};
+        out->adv_w = 20; out->box_w = 18; out->box_h = 2; out->ofs_y = 6; out->bpp = 1;
+        return true;
+    };
+    banner_font.get_glyph_bitmap = [](const lv_font_t *, uint32_t letter) -> const uint8_t * {
+        static const uint8_t dash[] = {0xff, 0xff, 0xff, 0xff, 0xf0};
+        return letter == 0x2014 ? dash : lv_font_montserrat_20.get_glyph_bitmap(&lv_font_montserrat_20, letter);
+    };
+    lv_obj_set_style_text_font(label, &banner_font, 0);
+    lv_obj_center(label);
+}
+
+void admin_pin_close()
+{
+    if (s_admin_lockout_timer != nullptr) { lv_timer_del(s_admin_lockout_timer); s_admin_lockout_timer = nullptr; }
+    if (s_admin_pin_overlay != nullptr) { lv_obj_del(s_admin_pin_overlay); s_admin_pin_overlay = nullptr; }
+    s_admin_pin_dots = s_admin_pin_status = nullptr;
+    memset(s_admin_pin_digits, 0, sizeof(s_admin_pin_digits));
+    s_admin_pin_length = 0;
+    crystal_shell_set_modal_open(false);
+}
+
+void admin_pin_update_status()
+{
+    if (s_admin_pin_dots == nullptr || s_admin_pin_status == nullptr) return;
+    for (unsigned i = 0; i < 6; ++i) {
+        lv_obj_t *dot = lv_obj_get_child(s_admin_pin_dots, i);
+        lv_obj_set_style_bg_opa(dot, i < s_admin_pin_length ? LV_OPA_COVER : LV_OPA_TRANSP, 0);
+        lv_obj_set_style_border_color(dot, lv_color_hex(i < s_admin_pin_length ? 0xf1f5f9 : 0x7c899b), 0);
+    }
+    if (!crystal_admin_provisioned()) {
+        lv_label_set_text(s_admin_pin_status, "Administrator access unavailable");
+        return;
+    }
+    const unsigned locked = crystal_admin_lockout_seconds();
+    if (locked != 0) {
+        lv_label_set_text_fmt(s_admin_pin_status, "Try again in %u seconds", locked);
+    } else {
+        const unsigned failures = crystal_admin_failures();
+        const unsigned remaining = failures >= crystal_admin::kFailureLimit
+            ? 0 : crystal_admin::kFailureLimit - failures;
+        if (failures == 0) lv_label_set_text(s_admin_pin_status, "");
+        else lv_label_set_text_fmt(s_admin_pin_status, "%u attempts remaining", remaining);
+    }
+}
+
+void admin_pin_submit()
+{
+    if (s_admin_pin_length != 6 || crystal_admin_lockout_seconds() != 0) {
+        admin_pin_update_status();
+        return;
+    }
+    const auto result = crystal_admin_authenticate(s_admin_pin_digits);
+    if (result == crystal_admin::Result::Ok) {
+        admin_pin_close();
+        admin_quick_controls_update(true);
+        admin_banner_show();
+        s_admin_timer = lv_timer_create(admin_session_timer, 500, nullptr);
+        if (s_admin_timer != nullptr) {
+            if (s_quick_root != nullptr) lv_obj_move_foreground(s_quick_root);
+            if (s_admin_banner != nullptr) lv_obj_move_foreground(s_admin_banner);
+        }
+        else admin_session_end(false);
+    } else {
+        memset(s_admin_pin_digits, 0, sizeof(s_admin_pin_digits));
+        s_admin_pin_length = 0;
+        admin_pin_update_status();
+    }
+}
+
+void admin_pin_key(lv_event_t *event)
+{
+    const intptr_t key = reinterpret_cast<intptr_t>(lv_event_get_user_data(event));
+    if (key == 10) {
+        if (s_admin_pin_length != 0) s_admin_pin_digits[--s_admin_pin_length] = '\0';
+        admin_pin_update_status();
+        return;
+    }
+    if (key == 11) {
+        admin_pin_submit();
+        return;
+    }
+    if (key < 0 || key > 9 || s_admin_pin_length >= 6 || crystal_admin_lockout_seconds() != 0) return;
+    s_admin_pin_digits[s_admin_pin_length++] = static_cast<char>('0' + key);
+    s_admin_pin_digits[s_admin_pin_length] = '\0';
+    admin_pin_update_status();
+    if (s_admin_pin_length == 6) admin_pin_submit();
+}
+
+void admin_pin_open()
+{
+    if (s_admin_pin_overlay != nullptr) return;
+    const bool large = lv_disp_get_hor_res(nullptr) > 600;
+    const lv_coord_t width = large ? 460 : 360;
+    const lv_coord_t height = large ? 560 : 440;
+    s_admin_pin_overlay = lv_obj_create(lv_layer_top());
+    if (s_admin_pin_overlay == nullptr) return;
+    lv_obj_remove_style_all(s_admin_pin_overlay);
+    lv_obj_set_size(s_admin_pin_overlay, LV_PCT(100), LV_PCT(100));
+    lv_obj_set_style_bg_color(s_admin_pin_overlay, lv_color_black(), 0);
+    lv_obj_set_style_bg_opa(s_admin_pin_overlay, LV_OPA_70, 0);
+    lv_obj_set_style_border_width(s_admin_pin_overlay, 0, 0);
+    lv_obj_add_flag(s_admin_pin_overlay, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_clear_flag(s_admin_pin_overlay, LV_OBJ_FLAG_SCROLLABLE);
+    lv_obj_add_event_cb(s_admin_pin_overlay, [](lv_event_t *event) {
+        // Only a direct backdrop tap dismisses; bubbled card/key events must not.
+        if (lv_event_get_target(event) == lv_event_get_current_target(event)) admin_pin_close();
+    }, LV_EVENT_CLICKED, nullptr);
+    lv_obj_t *card = lv_obj_create(s_admin_pin_overlay);
+    lv_obj_set_size(card, width, height);
+    lv_obj_set_style_bg_color(card, lv_color_hex(0x1c222c), 0);
+    lv_obj_set_style_bg_opa(card, LV_OPA_COVER, 0);
+    lv_obj_set_style_border_color(card, lv_color_hex(0x364152), 0);
+    lv_obj_set_style_border_width(card, 1, 0);
+    lv_obj_set_style_radius(card, 28, 0);
+    lv_obj_set_style_pad_all(card, 0, 0);
+    lv_obj_clear_flag(card, LV_OBJ_FLAG_SCROLLABLE);
+    lv_obj_center(card);
+    lv_obj_t *title = lv_label_create(card);
+    lv_label_set_text(title, "Enter administrator PIN");
+    lv_obj_set_style_text_color(title, lv_color_white(), 0);
+    lv_obj_set_style_text_font(title, large ? &lv_font_montserrat_20 : &lv_font_montserrat_16, 0);
+    lv_obj_set_width(title, width - 96);
+    lv_obj_set_style_text_align(title, LV_TEXT_ALIGN_CENTER, 0);
+    lv_obj_align(title, LV_ALIGN_TOP_MID, 0, 26);
+    lv_obj_t *cancel = lv_btn_create(card);
+    lv_obj_set_size(cancel, 44, 44);
+    lv_obj_align(cancel, LV_ALIGN_TOP_RIGHT, -4, 12);
+    lv_obj_set_style_bg_opa(cancel, LV_OPA_TRANSP, 0);
+    lv_obj_set_style_shadow_width(cancel, 0, 0);
+    lv_obj_set_style_text_color(cancel, lv_color_hex(0xaab6c6), 0);
+    lv_obj_t *cancel_label = lv_label_create(cancel);
+    lv_label_set_text(cancel_label, LV_SYMBOL_CLOSE);
+    lv_obj_set_style_text_font(cancel_label, &lv_font_montserrat_20, 0);
+    lv_obj_center(cancel_label);
+    lv_obj_add_event_cb(cancel, [](lv_event_t *) { admin_pin_close(); }, LV_EVENT_CLICKED, nullptr);
+    // Draw the indicators as geometry so their size is independent of font glyphs.
+    s_admin_pin_dots = lv_obj_create(card);
+    lv_obj_remove_style_all(s_admin_pin_dots);
+    lv_obj_clear_flag(s_admin_pin_dots, LV_OBJ_FLAG_CLICKABLE | LV_OBJ_FLAG_SCROLLABLE);
+    const lv_coord_t diameter = large ? 24 : 20;
+    const lv_coord_t step = large ? 46 : 40;
+    lv_obj_set_size(s_admin_pin_dots, step * 5 + diameter, diameter);
+    lv_obj_align(s_admin_pin_dots, LV_ALIGN_TOP_MID, 0, large ? 90 : 76);
+    for (unsigned i = 0; i < 6; ++i) {
+        lv_obj_t *dot = lv_obj_create(s_admin_pin_dots);
+        lv_obj_remove_style_all(dot);
+        lv_obj_clear_flag(dot, LV_OBJ_FLAG_CLICKABLE | LV_OBJ_FLAG_SCROLLABLE);
+        lv_obj_set_size(dot, diameter, diameter);
+        lv_obj_set_pos(dot, step * i, 0);
+        lv_obj_set_style_radius(dot, LV_RADIUS_CIRCLE, 0);
+        lv_obj_set_style_border_width(dot, 2, 0);
+        lv_obj_set_style_bg_color(dot, lv_color_hex(0xf1f5f9), 0);
+    }
+    s_admin_pin_status = lv_label_create(card);
+    lv_obj_set_style_text_color(s_admin_pin_status, lv_color_hex(0xcbd5e1), 0);
+    lv_obj_set_style_text_font(s_admin_pin_status, &lv_font_montserrat_16, 0);
+    lv_obj_set_width(s_admin_pin_status, width - 32);
+    lv_obj_set_style_text_align(s_admin_pin_status, LV_TEXT_ALIGN_CENTER, 0);
+    lv_obj_align(s_admin_pin_status, LV_ALIGN_TOP_MID, 0, large ? 136 : 114);
+    lv_obj_t *grid = lv_obj_create(card);
+    lv_obj_remove_style_all(grid);
+    lv_obj_set_size(grid, width - 48, height - (large ? 190 : 160));
+    lv_obj_align(grid, LV_ALIGN_BOTTOM_MID, 0, -20);
+    lv_obj_set_layout(grid, LV_LAYOUT_GRID);
+    static lv_coord_t columns[] = {LV_GRID_FR(1), LV_GRID_FR(1), LV_GRID_FR(1), LV_GRID_TEMPLATE_LAST};
+    static lv_coord_t rows[] = {LV_GRID_FR(1), LV_GRID_FR(1), LV_GRID_FR(1), LV_GRID_FR(1), LV_GRID_TEMPLATE_LAST};
+    lv_obj_set_grid_dsc_array(grid, columns, rows);
+    lv_obj_set_style_pad_all(grid, 2, 0);
+    lv_obj_set_style_pad_row(grid, 10, 0);
+    lv_obj_set_style_pad_column(grid, 10, 0);
+    for (intptr_t key = 1; key <= 12; ++key) {
+        const intptr_t value = key <= 9 ? key : key == 10 ? 10 : key == 11 ? 0 : 11;
+        const char *text = key <= 9 ? (value == 1 ? "1" : value == 2 ? "2" : value == 3 ? "3" : value == 4 ? "4" : value == 5 ? "5" : value == 6 ? "6" : value == 7 ? "7" : value == 8 ? "8" : "9")
+                                     : key == 10 ? LV_SYMBOL_BACKSPACE : key == 11 ? "0" : LV_SYMBOL_OK;
+        lv_obj_t *button = lv_btn_create(grid);
+        lv_obj_set_grid_cell(button, LV_GRID_ALIGN_STRETCH, (key - 1) % 3, 1,
+                             LV_GRID_ALIGN_STRETCH, (key - 1) / 3, 1);
+        lv_obj_set_style_radius(button, 18, 0);
+        lv_obj_set_style_shadow_width(button, 0, 0);
+        lv_obj_set_style_bg_color(button, lv_color_hex(value == 11 ? 0x38bdf8 : 0x2b3543), 0);
+        lv_obj_set_style_bg_color(button, lv_color_hex(value == 11 ? 0x7dd3fc : 0x46556a), LV_STATE_PRESSED);
+        lv_obj_set_style_text_color(button, lv_color_hex(value == 11 ? 0x102536 : 0xf1f5f9), 0);
+        lv_obj_t *label = lv_label_create(button);
+        lv_label_set_text(label, text);
+        lv_obj_set_style_text_font(label, &lv_font_montserrat_28, 0);
+        lv_obj_center(label);
+        lv_obj_add_event_cb(button, admin_pin_key, LV_EVENT_CLICKED, reinterpret_cast<void *>(value));
+    }
+    admin_pin_update_status();
+    s_admin_lockout_timer = lv_timer_create([](lv_timer_t *) { admin_pin_update_status(); }, 250, nullptr);
+    crystal_shell_set_modal_open(true);
+}
+
+void admin_settings_open()
+{
+    if (!crystal_admin_session_active() || s_admin_settings_open || s_system_page_depth != 0) return;
+    s_admin_settings_open = true;
+    s_quick_settings_open = false;
+    s_last_app_before_settings = -1; // Keep the fixed app active beneath this opaque page.
+    lv_obj_t *content = system_page_push("Administrator settings");
+    if (content == nullptr) {
+        s_admin_settings_open = false;
+        admin_session_end(false);
+        return;
+    }
+    lv_obj_t *brightness_row = settings_row(content, "Brightness");
+    lv_obj_t *brightness = lv_slider_create(brightness_row);
+    lv_obj_set_size(brightness, kSettingsSliderWidth, kSettingsSliderHeight);
+    lv_obj_set_ext_click_area(brightness, kSettingsSliderClick);
+    lv_obj_align(brightness, LV_ALIGN_RIGHT_MID, -kSettingsSliderRightInset, 0);
+    lv_slider_set_range(brightness, kBrightnessUiMin, kBrightnessUiMax);
+    lv_slider_set_value(brightness, crystal_brightness_level(), LV_ANIM_OFF);
+    lv_obj_add_event_cb(brightness, [](lv_event_t *event) {
+        crystal_brightness_set(static_cast<uint8_t>(lv_slider_get_value(static_cast<lv_obj_t *>(lv_event_get_target(event)))));
+    }, LV_EVENT_VALUE_CHANGED, nullptr);
+    lv_obj_t *network = settings_row(content, "Wi-Fi", "Connect, disconnect, or forget networks");
+    lv_obj_add_event_cb(network, [](lv_event_t *) { settings_push_network(); }, LV_EVENT_CLICKED, nullptr);
+    lv_obj_t *diagnostics = settings_row(content, "Network diagnostics", "Connection and address details");
+    lv_obj_add_event_cb(diagnostics, [](lv_event_t *) { settings_push_connection_details(); }, LV_EVENT_CLICKED, nullptr);
+    lv_obj_t *sleep = settings_row(content, "Sleep timeout", nullptr);
+    lv_obj_t *sleep_value = lv_dropdown_create(sleep);
+    lv_dropdown_set_options(sleep_value, "Never\n1 minute\n2 minutes\n5 minutes\n15 minutes");
+    const uint16_t seconds[] = {0, 60, 120, 300, 900};
+    for (uint16_t i = 0; i < 5; ++i) if (crystal_power_off_seconds() == seconds[i]) lv_dropdown_set_selected(sleep_value, i);
+    lv_obj_set_width(sleep_value, kSettingsDropdownWidth);
+    lv_obj_align(sleep_value, LV_ALIGN_RIGHT_MID, 0, 0);
+    lv_obj_add_event_cb(sleep_value, [](lv_event_t *event) {
+        const auto code = lv_event_get_code(event);
+        if (code != LV_EVENT_READY && code != LV_EVENT_VALUE_CHANGED) return;
+        static const uint16_t values[] = {0, 60, 120, 300, 900};
+        auto *dropdown = static_cast<lv_obj_t *>(lv_event_get_target(event));
+        auto *list = lv_dropdown_get_list(dropdown);
+        if (list != nullptr) {
+            admin_surface_attach(list);
+            if (s_admin_banner != nullptr) lv_obj_move_foreground(s_admin_banner);
+        }
+        if (code == LV_EVENT_VALUE_CHANGED)
+            crystal_power_set_off_seconds(values[lv_dropdown_get_selected(dropdown)]);
+    }, LV_EVENT_ALL, nullptr);
+    ISystemInfo *info = hal().system_info;
+    char value[64] = "Unavailable";
+    (void)settings_row(content, "Firmware version", info && info->app_version() ? info->app_version() : "Unknown");
+    IWifi::IpConfig ip = {};
+    const auto ethernet = crystal_ethernet_info();
+    if (crystal_network_active_type() == CrystalNetworkType::Ethernet && ethernet.has_ip)
+        ip4addr_ntoa_r(reinterpret_cast<const ip4_addr_t *>(&ethernet.ip), value, sizeof(value));
+    else if (hal().wifi && hal().wifi->ip_config(&ip))
+        ip4addr_ntoa_r(reinterpret_cast<const ip4_addr_t *>(&ip.ip), value, sizeof(value));
+    else strlcpy(value, "Unavailable", sizeof(value));
+    (void)settings_row(content, "IP address", value);
+    if (info) {
+        snprintf(value, sizeof(value), "%lu seconds", static_cast<unsigned long>(info->uptime_seconds()));
+        (void)settings_row(content, "Uptime", value);
+    }
+    lv_obj_t *restart = settings_row(content, "Soft restart", "Restart after confirmation");
+    lv_obj_add_event_cb(restart, [](lv_event_t *) { open_restart_confirm(); }, LV_EVENT_CLICKED, nullptr);
+    if (s_admin_banner != nullptr) lv_obj_move_foreground(s_admin_banner);
+}
+#endif
+
 void system_dialog_close()
 {
     if (s_system_dialog != nullptr) lv_obj_del(s_system_dialog);
@@ -3597,8 +4133,19 @@ void open_restart_confirm()
 #else
                  48);
 #endif
-    lv_obj_t *restart = lv_btn_create(s_system_dialog); lv_obj_set_size(restart, kSettingsConfirmButtonWidth, kSettingsConfirmButtonHeight); lv_obj_align(restart, LV_ALIGN_BOTTOM_LEFT, 12, -10); lv_obj_t *rl = lv_label_create(restart); lv_label_set_text(rl, "Restart"); lv_obj_set_style_text_font(rl, kSettingsSummaryFont, 0); lv_obj_center(rl); lv_obj_add_event_cb(restart, [](lv_event_t *) { esp_restart(); }, LV_EVENT_CLICKED, nullptr);
+    lv_obj_t *restart = lv_btn_create(s_system_dialog); lv_obj_set_size(restart, kSettingsConfirmButtonWidth, kSettingsConfirmButtonHeight); lv_obj_align(restart, LV_ALIGN_BOTTOM_LEFT, 12, -10); lv_obj_t *rl = lv_label_create(restart); lv_label_set_text(rl, "Restart"); lv_obj_set_style_text_font(rl, kSettingsSummaryFont, 0); lv_obj_center(rl); lv_obj_add_event_cb(restart, [](lv_event_t *) {
+#if CONFIG_CRYSTAL_MODE_KIOSK
+        admin_session_end(true);
+#endif
+        esp_restart();
+    }, LV_EVENT_CLICKED, nullptr);
     lv_obj_t *cancel = lv_btn_create(s_system_dialog); lv_obj_set_size(cancel, kSettingsConfirmButtonWidth, kSettingsConfirmButtonHeight); lv_obj_align(cancel, LV_ALIGN_BOTTOM_RIGHT, -12, -10); lv_obj_t *cl = lv_label_create(cancel); lv_label_set_text(cl, "Cancel"); lv_obj_set_style_text_font(cl, kSettingsSummaryFont, 0); lv_obj_center(cl); lv_obj_add_event_cb(cancel, [](lv_event_t *) { system_dialog_close(); }, LV_EVENT_CLICKED, nullptr);
+#if CONFIG_CRYSTAL_MODE_KIOSK
+    if (crystal_admin_session_active()) {
+        admin_surface_attach(s_system_dialog);
+        if (s_admin_banner != nullptr) lv_obj_move_foreground(s_admin_banner);
+    }
+#endif
     crystal_shell_set_modal_open(true);
 }
 
@@ -4186,8 +4733,12 @@ void wifi_page_close()
 bool shell_consume_back()
 {
 #if CONFIG_CRYSTAL_MODE_KIOSK
-    // The kiosk surface has no system pages to dismiss. Keep Back available to
-    // the fixed app's own lifecycle handler.
+    if (s_admin_settings_open && s_system_page_depth != 0) {
+        if (s_system_page_depth == 1) close_settings_and_restore_app();
+        else system_page_pop();
+        return true;
+    }
+    // Outside authenticated kiosk settings, Back remains with the fixed app.
     return false;
 #else
     if (crystal_manage_apps_page_dismiss_confirmation()) return true;
@@ -4448,19 +4999,18 @@ void crystal_shell_wifi_event(uint8_t event)
         if (s_root_network_row != nullptr && hal().wifi != nullptr) {
             settings_row_set_summary(s_root_network_row, hal().wifi->last_ssid());
         }
-        if (s_quick_wifi != nullptr) lv_obj_add_state(s_quick_wifi, LV_STATE_CHECKED);
         wifi_page_close();
-        if (s_quick_wifi == nullptr) return;
-        char text[64]; wifi_tile_text(text, sizeof(text)); quick_tile_set_text(s_quick_wifi, text);
+        quick_wifi_tile_refresh(s_quick_wifi);
+        quick_wifi_tile_refresh(s_admin_wifi_tile);
     } else if (event == UI_EVT_WIFI_CONNECTING) {
-        if (s_quick_wifi != nullptr) lv_obj_add_state(s_quick_wifi, LV_STATE_CHECKED);
         const char *ssid = hal().wifi != nullptr ? hal().wifi->last_ssid() : "";
         strlcpy(s_wifi_connecting, ssid, sizeof(s_wifi_connecting));
         refresh_connection_details();
         if (s_network_wifi_row != nullptr) settings_row_set_summary(s_network_wifi_row, "Connecting...");
         if (s_network_details_row != nullptr) settings_row_set_summary(s_network_details_row, "Connecting...");
         if (s_root_network_row != nullptr) settings_row_set_summary(s_root_network_row, "Connecting...");
-        if (s_quick_wifi != nullptr) { char text[64]; wifi_tile_text(text, sizeof(text)); quick_tile_set_text(s_quick_wifi, text); }
+        quick_wifi_tile_refresh(s_quick_wifi);
+        quick_wifi_tile_refresh(s_admin_wifi_tile);
         if (s_wifi_page != nullptr && s_wifi_page_status != nullptr) { char text[64]; snprintf(text, sizeof(text), "Connecting to %.32s...", ssid); lv_label_set_text(s_wifi_page_status, text); }
         wifi_page_fill_list();
     } else if (event == UI_EVT_WIFI_DISCONNECTED) {
@@ -4474,10 +5024,8 @@ void crystal_shell_wifi_event(uint8_t event)
             settings_row_set_summary(s_root_network_row, hal().wifi->enabled() ? "WiFi On - Not connected" : "WiFi Off");
         }
         wifi_page_fill_list();
-        if (s_quick_wifi == nullptr) return;
-        if (hal().wifi != nullptr && hal().wifi->enabled()) lv_obj_add_state(s_quick_wifi, LV_STATE_CHECKED);
-        else lv_obj_clear_state(s_quick_wifi, LV_STATE_CHECKED);
-        char text[64]; wifi_tile_text(text, sizeof(text)); quick_tile_set_text(s_quick_wifi, text);
+        quick_wifi_tile_refresh(s_quick_wifi);
+        quick_wifi_tile_refresh(s_admin_wifi_tile);
     } else if (event == UI_EVT_WIFI_CONNECT_FAILED) {
         s_wifi_connecting[0] = '\0';
         refresh_connection_details();
@@ -4490,7 +5038,8 @@ void crystal_shell_wifi_event(uint8_t event)
         }
         wifi_page_fill_list();
         if (s_wifi_page != nullptr && s_wifi_page_status != nullptr) lv_label_set_text(s_wifi_page_status, "Failed to connect");
-        if (s_quick_wifi != nullptr) { char text[64]; wifi_tile_text(text, sizeof(text)); quick_tile_set_text(s_quick_wifi, text); }
+        quick_wifi_tile_refresh(s_quick_wifi);
+        quick_wifi_tile_refresh(s_admin_wifi_tile);
     } else if (event == UI_EVT_WIFI_SCAN_DONE) {
         wifi_scan_busy(false);
         wifi_page_fill_list();

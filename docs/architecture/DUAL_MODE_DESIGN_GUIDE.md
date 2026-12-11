@@ -40,7 +40,7 @@ Treat all customer-accessible touch, buttons, network traffic, package storage, 
 - Do not create launcher or app-switch controls in kiosk mode. Block their input paths too; hiding a visual affordance alone is insufficient.
 - Do not expose Settings, app enable/order management, package installation/removal, developer tools, logs, pairing, or reboot controls in the customer surface.
 - The current local management API and USB package-install transport are part of the system attack surface. Kiosk builds must disable or gate them by an explicit service policy.
-- Do not rely on a default PIN, a customer-visible PIN prompt, a hidden touch sequence, a bearer code shown on an unsecured web page, or an open local web portal as admin authentication.
+- Do not rely on a default PIN, a hidden touch sequence, a bearer code shown on an unsecured web page, or an open local web portal as admin authentication. A customer-visible "Admin access" control guarded by a properly provisioned PIN (no default) is the approved 2026-12-11 exception to "keep service details out of the customer UI"; it is limited to the Quick Settings panel and opens only the kiosk-restricted settings page.
 - Do not let NVS app enable/order state override the fixed kiosk target.
 - Do not automatically fall back to the Personal launcher if the target app is missing or crashes.
 - Do not treat signed packages alone as authorization for the kiosk target. The target must be selected from the firmware's approved factory map.
@@ -58,6 +58,106 @@ Before Phase 3 design is accepted, the selected kiosk application must define:
 5. Accessibility, language, idle timeout, privacy, and data-clearing behavior for the specific deployment.
 
 If these requirements are not supplied by the kiosk-app owner, use the conservative rule: no customer-accessible system controls and no customer data retained across transactions beyond what the app explicitly needs.
+
+## Kiosk Quick Settings and administrator access (agreed target, 2026-12-11)
+
+This section defines the approved kiosk configuration surface. It is a design
+contract for implementation. Phase 4a now implements the panel and admin
+session; host/build checks pass and the P4 UI was user-accepted on 2026-12-12.
+Remaining security and device qualification checks are recorded in the plan.
+Personal mode keeps its existing unrestricted Quick Settings and Settings behavior.
+
+### Agreed behavior (user-confirmed target)
+
+1. Kiosk Quick Settings exposes brightness and volume publicly.
+2. Wi-Fi and other permitted configuration require administrator PIN
+   authentication.
+3. Before authentication, the access control reads "Admin access".
+4. PIN entry shows "Enter administrator PIN", with masked digits.
+5. After authentication, the same control becomes "Sign out", in the same
+   position.
+6. A persistent "Admin mode — sign out when finished" banner indicates
+   elevated access.
+7. Signing out or reaching the inactivity timeout closes protected settings,
+   clears administrator access and restores the locked UI.
+8. App switching, app management, developer tools and other kiosk escape
+   paths remain blocked, including during administrator access.
+9. The locked panel stays compact, with protected controls hidden. After
+   authentication it expands using Personal mode's existing icon-only small
+   buttons and Wi-Fi icon/SSID/status rendering. The Sign out tile replaces
+   Admin access; it is not a separate tile.
+10. The sixth PIN digit submits automatically; the checkmark button remains.
+    Attempts remaining appear only after a failed PIN. The close button or a
+    direct click outside the dialog dismisses it.
+
+### Resolved implementation parameters (user-confirmed, 2026-12-11)
+
+These parameters are agreed requirements for the Phase 4a increment.
+
+**Initial provisioning.** No shared or default PIN. On first boot with no PIN
+hash in NVS, the device logs a one-time setup token to the serial console
+only — never on screen. The operator uses the one-time token with the serial
+command `admin provision <token> <new PIN> <repeat PIN>`. The new PIN must
+be entered twice. After the hash is stored, the token is invalidated
+and never emitted again. A first-arriving public user cannot claim the device
+because the token is only visible on the console and is single-use. Rationale:
+the deployment contract forbids default PINs, there is no web portal to
+mediate a claim, and the serial console is already the operator's channel.
+
+**PIN policy.** Exactly 6 digits. Stored as PBKDF2-HMAC-SHA256 (10,000
+iterations) with a 16-byte random salt in NVS namespace `crystal_admin`; no
+plaintext or bare SHA-256. Change-PIN flow requires the current PIN, then
+the new PIN twice. Attempt throttling: 5 consecutive wrong attempts lock
+entry for 60 seconds; the lockout is RAM-only (a reboot clears it — the
+lockout deters casual guessing, not a determined physical attacker; that
+threat is out of scope without flash encryption and secure boot).
+
+**Forgotten-PIN recovery.** A serial-console reset token is the recovery
+path. On a device with the reader PCB's GPIO2 service button, holding it at
+cold power-on emits the single-use reset token when the
+`CRYSTAL_ADMIN_RESET_GPIO2` Kconfig option is enabled; on other designs the
+operator runs `admin reset` from the serial console. Nothing appears on the public
+screen. GPIO2 must never be assumed present: it belongs to the smartcard
+reader PCB, not to every deployment. The historical web-token recovery flow
+is removed — there is no web portal in this project.
+
+**Session and inactivity timeout.** 3 minutes without a touch inside the
+admin surface (Quick Settings panel or the admin settings pages) ends the
+session. Any PRESSED, PRESSING or CLICKED event inside those surfaces
+refreshes it (LVGL stamps activity only on PRESSED, so the shell refreshes
+its own counter). The session never survives reboot, deep sleep, or app
+failure — it is RAM-only. Closing Quick Settings or the admin settings pages
+keeps the session and banner active. An absolute 30-minute limit applies even
+with continued activity. Sign-out or timeout clears the session, hides the
+banner, and restores the locked UI. If the timeout fires while an admin settings page is
+open — including while a text field is focused — the page closes through
+the normal settings-restore path. The 3-minute timeout is uniform: no
+per-state pausing.
+
+**Post-authentication settings scope.** Successful PIN entry returns to Quick
+Settings. Its gear opens a kiosk-restricted settings page, built from existing
+Personal Settings controls:
+
+- Brightness (duplicated from the public panel; present in both)
+- Wi-Fi connect/disconnect/forget and network diagnostics
+- Sleep timeout and display configuration
+- Read-only system information (firmware version, IP, uptime)
+- Soft restart after a confirmation dialog
+
+The next increment is to expand these settings using more existing Personal
+mode options. The list above describes the current implementation.
+
+Permanently blocked even while authenticated: Manage Apps, developer tools,
+OTA trigger from the public UI, language/gesture configuration, any launcher
+or app-switch surface, and the LAN control API / USB installer (they stay
+disabled in kiosk builds regardless of session state).
+
+### All decisions resolved (2026-12-11)
+
+- **Timeout:** 3 minutes, uniform.
+- **PIN length:** exactly 6 digits (mobile-phone PIN convention).
+- **Brightness in admin page:** yes — present in both the public panel and the authenticated settings page.
+- **PIN recovery:** serial-console single-use token; GPIO2 at power-on triggers it when that button is wired (reader PCB), serial-only otherwise. GPIO2 must never be assumed present in deployment code.
 
 ## Design review checklist
 
@@ -80,7 +180,7 @@ Use this checklist at the phase gates in the system architecture:
 | Customer escape to launcher | Not permitted | 3–4 |
 | General Settings overlay | Not available to ordinary kiosk users | 4 |
 | Network provisioning | Deployment-specific narrow function, if required | 4–5 |
-| Admin credentials and service entry | No default PIN/web unlock; define from threat model | 5 |
+| Admin credentials and service entry | On-device admin PIN (no default; serial-token provisioning); kiosk-restricted settings page after auth; parameters user-confirmed 2026-12-11 and implemented | 4 |
 | Missing app / crash loop | Restricted recovery, never Personal launcher | 6 |
 | Payment-terminal security claim | Out of scope for Crystal OS dual-mode work | All |
 

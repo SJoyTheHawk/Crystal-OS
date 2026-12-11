@@ -1,0 +1,13 @@
+menu "Crystal administrator access"
+    depends on CRYSTAL_MODE_KIOSK
+
+config CRYSTAL_ADMIN_RESET_GPIO2
+    bool "Reader PCB service button on GPIO2"
+    default n
+    help
+        Only enable on deployments that wire the reader PCB's active-low
+        service button to GPIO2. Holding it at power-on emits a single-use
+        PIN reset token to the serial console. No public reset UI exists.
+        Keep disabled on boards without this button.
+
+endmenu

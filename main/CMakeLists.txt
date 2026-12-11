@@ -50,7 +50,7 @@ endif()
 idf_component_register(
     SRCS "main.cpp" "crystal_memory.c" "crystal_version.c" "crystal_crash.c" "crystal_update.c" "crystal_update_manifest.c"
     INCLUDE_DIRS "."
-    REQUIRES ${CRYSTAL_APP_COMPONENTS} ${CRYSTAL_PERSONAL_RUNTIME_COMPONENTS} crystal_hal crystal_core crystal_app crystal_registry crystal_package crystal_signature crystal_control crystal_shell esp-brookesia ${CRYSTAL_LVGL_PORT_COMPONENT} ${CRYSTAL_BOARD_COMPONENT} crystal_wifi_diagnostics nvs_flash esp_timer espcoredump esp_https_ota app_update mbedtls
+    REQUIRES ${CRYSTAL_APP_COMPONENTS} ${CRYSTAL_PERSONAL_RUNTIME_COMPONENTS} crystal_hal crystal_core crystal_app crystal_registry crystal_package crystal_signature crystal_control crystal_admin crystal_shell esp-brookesia ${CRYSTAL_LVGL_PORT_COMPONENT} ${CRYSTAL_BOARD_COMPONENT} crystal_wifi_diagnostics nvs_flash esp_timer espcoredump esp_https_ota app_update mbedtls
 )
 
 # Deployment Kconfig is unavailable during IDF's early dependency scan. Add

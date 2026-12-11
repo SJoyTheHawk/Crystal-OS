@@ -51,6 +51,7 @@
 #include "crystal_crypto.hpp"
 #include "crystal_memory.h"
 #include "crystal_control.hpp"
+#include "crystal_admin.hpp"
 #if !CONFIG_CRYSTAL_MODE_KIOSK
 #include "crystal_declarative.hpp"
 #include "crystal_script.hpp"
@@ -254,6 +255,12 @@ extern "C" void app_main(void)
         err = nvs_flash_init();
     }
     ESP_ERROR_CHECK(err);
+
+#if CONFIG_CRYSTAL_MODE_KIOSK
+    if (!crystal_admin_init()) {
+        ESP_LOGE(TAG, "Administrator credential store unavailable; PIN access remains locked");
+    }
+#endif
 
     crystal_crash_init();
     struct timeval boot_time = {};
@@ -525,7 +532,12 @@ extern "C" void app_main(void)
     if (!crystal_kiosk_recovery_required())
 #endif
         crystal_core_start_services();
-#ifdef CRYSTAL_WIFI_DIAGNOSTICS
+#if CONFIG_CRYSTAL_MODE_KIOSK
+    if (!crystal_admin_console_start()) {
+        ESP_LOGE(TAG, "Administrator serial console could not start");
+    }
+#endif
+#if defined(CRYSTAL_WIFI_DIAGNOSTICS) && !CONFIG_CRYSTAL_MODE_KIOSK
     crystal_wifi_diagnostics_start_uart();
 #endif
 }

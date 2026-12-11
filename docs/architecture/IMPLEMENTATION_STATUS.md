@@ -1,15 +1,34 @@
 # Dual-Mode and Card Reader Implementation Status
 
-**Updated:** 2026-12-10
+**Updated:** 2026-12-12
 **Active plan:** [DUAL_MODE_REVISED_PLAN.md](DUAL_MODE_REVISED_PLAN.md)
 
 ## Current priority
 
-The 0.18.0 dual-mode checkpoint is committed and tagged. The user confirmed on
-P4 that Home-pill and card-switch swipes are disabled and Clock app buttons
-work. Phase 5.2 now has a bounded, host-tested frame parser. The external reader
-is not connected, so UART hardware, GPIO assignments and device integration
-stay disabled.
+The 0.18.0 dual-mode checkpoint is committed and tagged. Finish Phase 4
+qualification before further card-reader work. P4 Kiosk Home/card-switch
+restrictions and Clock app controls are user-confirmed. After the verified
+Personal reflash, the user confirmed left/right card swipes, Home pill and
+Quick Settings work. P4 GPIO2 short/at-least-six-second presses caused no
+system action, and touchscreen controls remained usable (user-confirmed).
+Native USB, other physical inputs and S3 checks remain open. Kiosk Quick
+Settings now exposes brightness and volume publicly, with PIN-gated admin
+configuration. P4 Kiosk/Personal and S3 Kiosk profile builds and host tests
+pass. The user accepted the P4 PIN and Quick Settings UI on 2026-12-12;
+hardware lockout/session boundaries, authenticated escape-path checks and S3
+device qualification remain open. Credential and session parameters were
+user-confirmed on 2026-12-11. Next change: add more existing Personal-mode
+options to administrator Settings. Rotation and night mode are deferred.
+The existing host-only reader parser is retained; further
+reader software and UART integration are deferred.
+
+Latest device state (2026-12-12): P4 Clock Kiosk with the accepted Quick
+Settings revision flashed at `0x30000`; the 4,395,008-byte application write
+was hash-verified. Administrator commands work through the CH343 UART bridge
+after buffered reception was added. The user reported PIN setup/access working
+and accepted the updated UI. The connected GPIO2 switch passed the earlier
+user-observed kiosk short/long-press restriction check. Native USB and timed
+authentication/session checks remain hardware qualification work.
 
 ## Dual-mode recovery increment
 
@@ -52,13 +71,16 @@ Serial/JTAG; direct native USB package-installer negative testing remains open.
   holds `failures=3/3 restricted=1` without relaunching the app.
 - Final normal Clock image restored with `CRYSTAL_KIOSK_FAILURE_TEST=none`;
   first-frame milestone 1,061 ms and a full healthy minute clears the retry
-  budget. Flash hashes verified. The device is left on normal Clock kiosk.
+  budget. Flash hashes verified. This recovery test ended on normal Clock kiosk; the later Personal
+  regression reflash supersedes that device state.
 - Sanitized logs: [P4 recovery evidence](../test-evidence/dual-mode/2026-12-10-p4-recovery.txt).
 - Current P4/S3 Clock kiosk and P4 Personal firmware builds pass.
   Personal native-app/launcher/Quick Settings host rendering passes. User
   confirms Home-pill and card-switch swipes are disabled on the P4 Clock kiosk,
-  while Clock app buttons work. Personal hardware regression, native USB, S3,
-  maintenance and OTA qualification remain open.
+  while Clock app buttons work. Personal card swipes, Home pill and Quick
+  Settings are now user-confirmed after reflash. Detailed Settings-page
+  navigation, remaining physical inputs, native USB, S3, maintenance and OTA
+  qualification remain open. See the [Phase 4 evidence](../test-evidence/dual-mode/2026-12-10-phase4-verification.md).
 
 ### Host verification
 
@@ -142,10 +164,10 @@ Physical startup/failure tests and kiosk qualification are still required.
 | Topic | Current state |
 | --- | --- |
 | Home | Disabled by existing kiosk policy; forwarding to app Back would be a change |
-| General Settings | Blocked in kiosk; approved maintenance/provisioning design needed before exposing configuration |
+| General Settings | Personal overlay blocked in kiosk; authenticated kiosk subset is implemented through its own shell page |
 | Card reader transfer | SFTP versus HTTPS remains open |
 | Reader wiring | Hardware pin assignments remain open |
-| Admin access | Authentication/service boundary remains to be designed; the skeleton exposes no portal |
+| Admin access | Implemented: PBKDF2 PIN, serial provisioning/reset, five-failure lockout, RAM session, 3-minute timeout, restricted settings and persistent banner; P4/S3 device acceptance remains open |
 
 See the [architecture index](README.md) and [quick start](QUICK_START_FOR_IMPLEMENTATION.md)
 for the complete document set and isolated build commands.

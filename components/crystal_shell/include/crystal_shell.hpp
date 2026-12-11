@@ -16,6 +16,12 @@ enum class CrystalGestureOwner {
 };
 
 bool crystal_shell_init(ESP_Brookesia_Phone *phone);
+#if CONFIG_CRYSTAL_MODE_KIOSK
+// Called on the LVGL task before restricted recovery replaces the app.
+void crystal_shell_admin_session_end();
+void crystal_shell_admin_sleep();
+void crystal_shell_admin_surface_attach(lv_obj_t *root);
+#endif
 
 CrystalGestureOwner crystal_shell_gesture_owner();
 void crystal_shell_set_quick_settings_open(bool open);

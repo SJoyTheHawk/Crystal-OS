@@ -30,6 +30,9 @@
 #include "lvgl.h"
 
 extern void crystal_shell_wifi_event(uint8_t event);
+#if CONFIG_CRYSTAL_MODE_KIOSK
+extern void crystal_shell_admin_sleep();
+#endif
 extern void crystal_shell_network_event();
 extern void crystal_shell_ota_event();
 extern void crystal_shell_update_failure_event(const char *message);
@@ -546,6 +549,9 @@ void check_power_state(lv_timer_t *)
     if (off_ms != 0 && inactive_ms >= off_ms) requested = PowerState::Off;
     else if (dim_ms != 0 && inactive_ms >= dim_ms) requested = PowerState::Dim;
     if (requested != s_power_state) {
+#if CONFIG_CRYSTAL_MODE_KIOSK
+        if (requested == PowerState::Off) crystal_shell_admin_sleep();
+#endif
         s_power_state = requested;
         xTaskNotify(s_service_task, static_cast<uint32_t>(requested), eSetValueWithOverwrite);
     }

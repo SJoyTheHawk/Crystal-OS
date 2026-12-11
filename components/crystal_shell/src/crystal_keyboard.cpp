@@ -389,6 +389,9 @@ bool crystal_keyboard_show(lv_obj_t *field, lv_obj_t *viewport)
     }
 
     s_keyboard = lv_keyboard_create(lv_layer_top());
+#if CONFIG_CRYSTAL_MODE_KIOSK
+    crystal_shell_admin_surface_attach(s_keyboard);
+#endif
     if (s_keyboard == nullptr) {
         crystal_keyboard_hide();
         return false;

@@ -16,7 +16,7 @@ This document is the **active source of truth** for dual-mode (Personal vs. Kios
 - **Deferred** with stated reasons
 - **Rejected** with stated reasons
 
-**Sequencing (2026-12-10):** The v0.18.0 dual-mode checkpoint is complete for the tested P4 Clock workflow. Continue outstanding kiosk qualification in parallel with host-only reader protocol work. Keep physical UART integration deferred until the external reader is connected and wiring is confirmed.
+**Sequencing (2026-12-10):** The v0.18.0 dual-mode checkpoint is complete for the tested P4 Clock workflow. Complete outstanding dual-mode qualification before further reader software work. Keep physical UART integration deferred until the external reader is connected and wiring is confirmed.
 
 **Current Status (2026-12-10):** Fixed-app composition, auto-start, shell/control guards and P4 recovery checks are captured in v0.18.0. User confirms Home-pill/card-switch swipes are disabled and Clock app controls work. Broader hardware qualification and authenticated maintenance remain open. The next reader increment is a host-tested frame parser; UART is not enabled. See [implementation status](IMPLEMENTATION_STATUS.md) for verification.
 
@@ -42,8 +42,8 @@ This document is the **active source of truth** for dual-mode (Personal vs. Kios
 | **Kiosk app auto-start** | Current startup and shell | Implemented; P4 Clock boot recorded, remaining device checks open | 🔴 Critical |
 | **Home gesture handling** | Current shell guards | Disabled in kiosk; earlier P4 touch check recorded | 🔴 Critical |
 | **Crash recovery/restart** | DUAL_MODE_CODE_GUIDE.md §3.5 | ❌ Not implemented | 🟡 High |
-| **Admin authentication** | DUAL_MODE_CODE_GUIDE.md §4.2-4.3 | ❌ Not implemented | 🟢 Medium |
-| **Settings panel gating** | Current shell guards | General Settings/Quick Settings blocked; maintenance design pending | 🟢 Medium |
+| **Admin authentication** | Phase 4a admin increment | Implemented; host and firmware build checks pass, device acceptance open | 🟢 Medium |
+| **Settings panel gating** | Phase 4a admin increment | Public brightness/volume and authenticated kiosk settings implemented; hardware checks open | 🟢 Medium |
 | **Safe mode screen** | DUAL_MODE_CODE_GUIDE.md §3.5 | ❌ Not implemented | 🟢 Medium |
 
 ### 2.3 Actual Crystal OS APIs (Not in Guides)
@@ -186,19 +186,57 @@ abort/bootloader behavior and needs separate platform qualification.
 
 ---
 
-### Phase 3: Admin Authentication (**Deferred to v2**)
+### Phase 3: Admin Authentication (**Implemented; hardware qualification open**)
 
-**Reason for Deferral:** Card reader app (Phase 5) has its own web portal authentication. Generic admin unlock is a nice-to-have but not required for initial kiosk deployment. Can be added later if other kiosk apps need it.
+**Reason for earlier deferral:** Card reader app (Phase 5) has its own web portal authentication. Generic admin unlock was a nice-to-have. The 2026-12-11 user requirement (public brightness/volume, administrator-gated other configuration) makes authentication a dependency of Phase 4.
 
-**Original Requirements:**
-- PIN entry screen on device
-- Web token unlock via portal
-- Inactivity timeout
-- Unlocks "advanced" settings panels
+**Agreed target (user-confirmed):** Kiosk Quick Settings exposes brightness and volume publicly; Wi-Fi and other permitted configuration require administrator PIN authentication; the access control reads "Admin access" before authentication and "Sign out" (same position) after; PIN entry shows "Enter administrator PIN" with masked digits; a persistent "Admin mode — sign out when finished" banner marks elevated access; sign-out or inactivity timeout closes protected settings, clears the session and restores the locked UI; app switching, app management, developer tools and other escape paths stay blocked during admin access.
 
-**Decision:** Defer until multiple kiosk apps exist that need this feature.
+**Agreed parameters (see [design guide](DUAL_MODE_DESIGN_GUIDE.md) for rationale):**
 
-**Alternative:** Each kiosk app implements its own admin portal (like card reader does).
+| Parameter | Agreed value |
+|---|---|
+| Provisioning | One-time serial-console setup token on first boot with no PIN; operator sets PIN, confirmed twice; token invalidated after use |
+| PIN format | Exactly 6 digits, no default |
+| Storage | PBKDF2-HMAC-SHA256, 10,000 iterations, 16-byte random salt, NVS namespace `crystal_admin` |
+| Change PIN | Requires current PIN, then new PIN twice |
+| Attempt throttling | 5 consecutive failures → 60 s lockout (RAM-only; reboot clears) |
+| Forgotten PIN | Serial-console single-use reset token; triggered by GPIO2 at power-on when present (reader PCB), or via serial console on designs without it; GPIO2 must never be assumed present; no on-screen affordance |
+| Inactivity timeout | 3 minutes without touch inside admin surfaces; uniform, no per-state pausing; PRESSED/PRESSING/CLICKED refresh it |
+| Session persistence | RAM-only; never survives reboot, sleep, or app failure; closing Quick Settings or Settings keeps it active; absolute 30-minute limit |
+| Web-token recovery | Removed — no web portal exists in this project |
+
+**Implementation plan:**
+
+1. `components/crystal_admin` (new): PIN hashing/verification, attempt counter, session state, provisioning/reset token generation. No LVGL dependency; host-testable.
+2. Kiosk Quick Settings (`create_quick_settings()` kiosk branch): compact locked panel with brightness, volume and "Admin access". Unlock expands it with Personal-style Wi-Fi, Energy Saving, Auto Dimming and Settings controls; the same primary tile becomes "Sign out".
+3. PIN entry overlay: modal on `lv_layer_top()`, numeric keypad, masked dots, lockout countdown display. Submit on the sixth digit, retain the checkmark button, show attempts only after a failure, and dismiss on a direct backdrop click or close button.
+4. Post-auth settings page: a kiosk-restricted subset (Wi-Fi, network diagnostics, sleep timeout, system info, soft restart). Reuse existing Settings page builders where possible; never route to `settings_open()` (the full Personal overlay).
+5. Admin banner: `lv_layer_top()` object shown for the session duration, including after panel/page close; hidden on sign-out, timeout, sleep, reboot or app failure.
+6. Session watchdog: an LVGL timer refreshed by touch inside admin surfaces; on expiry it clears the session, hides the banner, and closes any open admin page through the existing settings-restore path.
+
+**Implementation status (2026-12-12):** The portable `crystal_admin`
+credential component, kiosk Quick Settings, PIN keypad, restricted settings
+page, banner, and RAM session timer are implemented. Host tests pass and the
+ESP32-P4 Kiosk and Personal profiles and ESP32-S3 Kiosk profile build. P4
+PIN and Quick Settings UI are user-accepted. Hardware lockout/session
+boundaries, authenticated escape-path checks and S3 qualification remain open.
+
+**Exit criteria:**
+
+- [x] Host test: `test_kiosk_admin_auth.py` covers PBKDF2, verification, lockout, change-PIN, provisioning/reset tokens and storage failure
+- [x] Host test: `test_kiosk_admin_session.py` covers session lifecycle and the 3-minute boundary
+- [x] `test_kiosk_quick_settings.py`: compact public panel, PIN flow and expanded authenticated controls; shared Personal icons and Wi-Fi status; protected controls hidden while locked
+- [x] `test_kiosk_control.py`: control plane remains disabled with an admin session inactive and active
+- [x] ESP32-P4 Kiosk and Personal firmware builds, ESP32-S3 Kiosk firmware build
+- [x] P4 user acceptance of PIN entry and Quick Settings UI
+- [ ] P4 device: PIN entry, wrong-PIN lockout, correct-PIN unlock, banner, timeout and sign-out flows user-confirmed
+- [ ] P4 device: no path to launcher, Manage Apps, or developer tools during an authenticated session
+- [ ] S3 device: same checks
+- [x] Personal host regressions for Settings restore, Wi-Fi, startup and power policy pass
+- [ ] Personal mode: full hardware Quick Settings and Settings regression
+
+**Dependencies:** Phase 1.1 (kiosk startup), Phase 4.1 panel-gating decisions. No card-reader or USB OTG work.
 
 ---
 
@@ -208,20 +246,40 @@ abort/bootloader behavior and needs separate platform qualification.
 
 #### 4.1 Settings Panel Availability
 
-**Current contract:** General Quick Settings and Settings entry points are blocked in kiosk mode. The earlier proposal to expose WiFi/general Settings conflicts with the current deployment contract and must not be implemented implicitly.
+**Current implementation:** Locked kiosk Quick Settings exposes brightness and volume plus Admin access. Unlock expands the panel with Personal-style controls. The Personal Settings route remains blocked; the authenticated settings page is built directly by the shell and does not call `settings_open()`.
 
-**Status:** Initial entry-point guards exist. Earlier P4 touchscreen validation is recorded; physical buttons, USB and remaining qualification checks stay open.
+**Approved target (updated 2026-12-12):** Brightness and volume are publicly available in a kiosk Quick Settings panel; other configuration requires administrator access via Phase 3. General app management, developer tools and kiosk escape remain blocked. Rotation controls and night mode are deferred.
+
+**Kiosk Quick Settings panel layout (approved):**
+- Brightness bar (public, same control as today)
+- Volume bar (public, same control as today)
+- "Admin access" tile (unauthenticated) / "Sign out" tile (authenticated) — same position
+
+While locked, protected tiles are hidden. After unlock the panel also shows
+Wi-Fi with Personal mode's icon and connection text, plus Energy Saving,
+Auto Dimming and gear buttons with the same icon-only rendering as Personal.
+
+After authentication, the admin tile becomes "Sign out" in the same position.
+The panel stays open; the gear opens kiosk-restricted Settings. Closing either
+surface keeps the session active and the Admin mode banner visible. The full
+Personal Settings overlay (`settings_open()`) is never called in kiosk mode.
+
+**Status:** Implemented. Host panel and control-plane tests pass; P4 UI is
+user-accepted. Next change: add more existing Personal options to the
+administrator Settings page.
 
 **Exit Criteria:**
-- [ ] Verify all public entry paths remain blocked on both boards
-- [ ] Define and approve authenticated maintenance/provisioning access before exposing configuration
-- [ ] Verify Personal mode keeps its existing Settings behavior
+- [x] `create_quick_settings()` returns `true` in kiosk mode; panel contains two sliders and the Admin access tile
+- [x] Protected controls hidden while locked; expanded authenticated panel reuses Personal mode icons and Wi-Fi status
+- [ ] Verify all other public entry paths remain blocked on both boards (native USB, LAN, management actions)
+- [ ] Verify Personal mode keeps its existing Quick Settings behavior (existing tests still pass)
+- [ ] S3 and Personal hardware regression checks remain open
 
 ---
 
 #### 4.2 Panel Content Restrictions
 
-**Status:** The whole general Settings surface is currently blocked in kiosk mode. Granular panel selection is deferred until the maintenance/provisioning model is defined. Do not reopen Manage Apps, Developer Tools, pairing or local management from this migration.
+**Status:** Public brightness/volume and authenticated configuration are implemented. Manage Apps, Developer Tools, pairing, LAN control and USB installer remain blocked during an administrator session.
 
 **Dependency:** Maintenance design and service/update security requirements in the deployment contract.
 

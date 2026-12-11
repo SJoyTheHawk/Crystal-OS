@@ -17,7 +17,7 @@ The active statuses and exit criteria are in [DUAL_MODE_REVISED_PLAN.md](DUAL_MO
 | Firmware composition and app factories | `main/CMakeLists.txt`, `main/main.cpp` | Phase 2 profile selection and Phase 3 selected-app-only composition are implemented |
 | App catalog, persisted enable/order state, packages | `components/crystal_registry`, `components/crystal_package` | Phase 3 kiosk install bypasses package catalog and persisted Personal ordering |
 | Phone startup and app lifecycle | `main/main.cpp`, ESP-Brookesia phone manager | Phase 3 starts the selected fixed app; P4 boot/failed startup and bounded stop/panic retries verified; remaining qualification open |
-| Gestures, app switching, Settings and system pages | `components/crystal_shell` | Phase 4 guards Home/app-switch/Quick Settings/Settings and management entry points; hardware checks remain |
+| Gestures, app switching, Settings and system pages | `components/crystal_shell` | Home/app-switch and Personal Settings remain blocked; Phase 4a adds public brightness/volume and PIN-gated kiosk settings; hardware checks remain |
 | LAN pairing/API and USB developer package install | `components/crystal_control`, calls in `main/main.cpp` | Phase 4 blocks LAN enable and does not start the USB installer in kiosk; negative tests remain |
 | Package trust | `components/crystal_signature`, `components/crystal_package` | Phase 5 must define production key ownership and update trust |
 | Boot and OTA rollback | `main/crystal_crash.c`, `main/crystal_update.c` | Kiosk recovery uses `main/crystal_kiosk_recovery.cpp`; S3, power loss and OTA qualification remain open |
@@ -109,7 +109,7 @@ Apply the mode policy in `components/crystal_shell` and at control entry points.
 
 Implemented and checked at source/build level:
 
-- [x] Home, app-switch and system Back paths cannot reveal the launcher; Settings, Quick Settings, Developer Tools and app-management entry points are guarded.
+- [x] Home, app-switch and system Back cannot reveal the launcher; Personal Settings, Developer Tools and app management stay guarded. Phase 4a adds the narrow kiosk Quick Settings/admin surface.
 - [x] P4 public long-hold reboot affordance is omitted in kiosk; clear-data and live registry changes are rejected.
 - [x] LAN control enable returns false and shell control workers are blocked; kiosk startup skips USB package-install transport.
 - [x] Registry host tests reject multiple/package entries and ignore stored Personal ordering/enabled state.
@@ -120,6 +120,75 @@ Implemented and checked at source/build level:
 - [ ] Run the complete Personal-mode hardware regression suite.
 
 **Gate:** a customer can operate only the kiosk app's defined workflow; each system input/control path has a passing allow/deny test. Current code/build checks are not a deployment qualification.
+
+## Phase 4a — Kiosk Quick Settings and admin session (implemented 2026-12-11; device qualification open)
+
+This is the code-level map for the approved kiosk configuration surface. The
+full policy rationale is in the [design guide](DUAL_MODE_DESIGN_GUIDE.md); the
+phasing and tests are in the [revised plan](DUAL_MODE_REVISED_PLAN.md)
+(its Phase 3/4.1). The kiosk panel, portable credential component, serial
+provisioning/reset path, PIN overlay, restricted settings page, banner and RAM
+session timer are implemented. Host tests and P4 Kiosk/Personal and S3 Kiosk
+builds pass. The user accepted the P4 PIN and Quick Settings UI on 2026-12-12;
+timed-session, lockout and remaining device qualification checks remain open.
+
+Current state: the gesture path classifies the kiosk top-corner pull as
+`CrystalGestureOwner::QuickSettings` and calls `create_quick_settings()`.
+The locked kiosk panel contains public brightness and volume controls plus
+Admin access. A successful PIN returns to the panel, expands it to show Wi-Fi,
+Energy Saving, Auto Dimming and Settings, and replaces the same Admin access
+tile with Sign out. The small controls share Personal mode's icon rendering;
+Wi-Fi shares its icon and connection-status text. Protected controls are hidden
+while locked. The Admin mode banner persists when the panel or Settings closes.
+
+1. **Kiosk panel branch** (`crystal_shell.cpp`, `create_quick_settings()`):
+   builds the compact locked panel and expands it after unlock. Admin-only
+   controls are hidden until unlock; Sign out occupies the Admin access tile.
+2. **Admin component** (`components/crystal_admin`): no LVGL dependency.
+   PBKDF2-HMAC-SHA256 verify against NVS `crystal_admin`, RAM attempt counter
+   with 5-failure/60 s lockout, RAM session flag, first-boot and optional
+   GPIO2-at-boot provisioning/reset tokens (serial-console only). GPIO2 must
+   not be assumed present — the trigger is conditional on the GPIO being
+   configured for the deployment; serial-only consoles request recovery with
+   `admin reset`. Status, provisioning and PIN changes use `admin status`,
+   `admin provision <token> <new PIN> <repeat PIN>`, and
+   `admin change <current PIN> <new PIN> <repeat PIN>`. Cache the credential and attempt state in RAM; no NVS reads from
+   LVGL timers.
+   The console uses the board's configured primary transport. For UART,
+   the admin task routes RX and installs buffered reception if needed. The
+   P4 service connector is a CH343 USB-to-UART bridge; it is distinct from
+   native USB Serial/JTAG. Personal console configuration is unchanged.
+3. **PIN entry overlay** (shell): modal on `lv_layer_top()` titled "Enter
+   administrator PIN", custom numeric keypad, masked dots, lockout countdown.
+   On success, return to Quick Settings and reveal the admin controls. Show no
+   failure count before the first failed PIN; after a failure show the number
+   of attempts remaining. The sixth digit submits automatically; the checkmark
+   button remains in the keypad. The close button and direct backdrop clicks
+   dismiss the overlay.
+4. **Kiosk-restricted settings page** (shell): reachable only through the
+   authenticated tile. Brightness (retained from the public panel),
+   Wi-Fi, network diagnostics, sleep timeout, read-only system info,
+   soft restart. Built from the existing Settings row builders but never
+   routed through `settings_open()` (the full Personal overlay).
+   `close_settings_and_restore_app()` is the only exit path.
+5. **Admin banner and session**: keep the Admin mode bar above Quick Settings
+   and all Settings pages. The session expires after three minutes without
+   interaction or at the absolute 30-minute limit, even if activity continues.
+   Explicit Sign out, sleep, reboot and app failure end the RAM-only session.
+6. **Enforcement points to keep blocked**: `control_panel_start_worker()`
+   still returns early in kiosk regardless of session; LAN pairing/enable and
+   USB installer stay disabled; `persist_current_card()`/`load_current_index()`
+   kiosk guards unchanged; Home/navigation guard unchanged;
+   Brookesia HOME bypass handling unchanged (HOME consults no shell hook).
+   Timeout while a settings page is open must call
+   `close_settings_and_restore_app()`, not just clear the flag.
+
+Host checks pass: `test_kiosk_admin_auth.py`,
+`test_kiosk_admin_session.py`, `test_kiosk_quick_settings.py`, and
+`test_kiosk_control.py` with admin-session-active variants of each negative
+control-plane check. P4 Kiosk/Personal and S3 Kiosk profile builds pass. P4 UI
+acceptance is user-confirmed; hardware lockout/session boundaries, authenticated
+escape-path checks and S3 device qualification remain open.
 
 ## Phase 5 — Service and update security
 

@@ -2,6 +2,7 @@
 #include "crystal_kiosk_recovery.hpp"
 #include "crystal_kiosk_policy.hpp"
 #include "crystal_app.hpp"
+#include "crystal_shell.hpp"
 #include "crystal_boot_screen.hpp"
 #include "esp_app_desc.h"
 #include "esp_log.h"
@@ -72,6 +73,7 @@ void foreground_lost()
     if (s_restricted || s_phone == nullptr || s_app == nullptr ||
             s_phone->getManager().getActiveApp() == s_app) return;
     s_restricted = true;
+    crystal_shell_admin_session_end();
     ESP_LOGE(TAG, "Fixed kiosk app left foreground; restarting in one second");
     if (!cover("Application interrupted\n\nRestarting application...")) abort();
     s_record.explicit_fault = true;
@@ -138,6 +140,7 @@ bool crystal_kiosk_restrict(const char *reason)
 {
     ESP_LOGE(TAG, "Restricted kiosk recovery: %s", reason);
     s_restricted = true;
+    crystal_shell_admin_session_end();
     s_record.restricted = true;
     (void)save_record();
     return cover("Application unavailable\n\nThis device needs service.");
