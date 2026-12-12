@@ -1,0 +1,236 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>Bubstal Ops — Stream & Delta Debug Console</title>
+  <style>
+    :root { --bg:#0f172a; --card:#1e293b; --line:#334155; --txt:#e2e8f0; --muted:#94a3b8; --blue:#3b82f6; --green:#22c55e; --red:#ef4444; }
+    * { box-sizing:border-box; }
+    body { margin:0; font-family:ui-sans-serif,system-ui,-apple-system,sans-serif; background:var(--bg); color:var(--txt); padding:16px; }
+    .bar { display:flex; flex-wrap:wrap; gap:10px; align-items:center; background:var(--card); border:1px solid var(--line); border-radius:10px; padding:10px 14px; margin-bottom:12px; }
+    select, input, button { background:#0f172a; color:var(--txt); border:1px solid var(--line); border-radius:6px; padding:6px 10px; font-size:13px; }
+    button { cursor:pointer; }
+    button.primary { background:var(--blue); border-color:var(--blue); font-weight:600; }
+    button.active { background:#1d4ed8; border-color:#60a5fa; }
+    .dot { width:10px; height:10px; border-radius:50%; background:var(--red); display:inline-block; }
+    .dot.ok { background:var(--green); }
+    .stats { margin-left:auto; font-family:ui-monospace,monospace; font-size:12px; color:var(--muted); display:flex; gap:14px; }
+    .stage-wrap { position:relative; display:inline-block; border:1px solid var(--line); border-radius:10px; overflow:hidden; background:#020617; }
+    canvas { display:block; }
+    #overlayCanvas { position:absolute; left:0; top:0; pointer-events:none; }
+    #aiCursor { position:absolute; left:0; top:0; pointer-events:none; transform:translate(-9999px,-9999px); transition:transform 180ms ease-out; display:flex; align-items:center; gap:6px; }
+    #aiCursor .arrow { width:12px; height:12px; border-radius:50%; background:#f59e0b; border:2px solid #fff; box-shadow:0 2px 6px rgba(0,0,0,.5); }
+    #aiCursor .pill { background:rgba(15,23,42,.9); color:#fde68a; border:1px solid #f59e0b; border-radius:999px; padding:2px 8px; font-size:11px; white-space:nowrap; }
+  </style>
+</head>
+<body>
+  <div class="bar">
+    <span class="dot" id="dot"></span>
+    <strong id="pageTitle">Disconnected</strong>
+    <label>Size
+      <select id="sizeSel">
+        <option value="720x448" selected>720×448 (Crystal P4)</option>
+        <option value="800x480">800×480</option>
+        <option value="1280x800">1280×800</option>
+      </select>
+    </label>
+    <label>Proto
+      <select id="protoSel">
+        <option value="delta_v1" selected>delta_v1</option>
+        <option value="raw_jpeg">raw_jpeg</option>
+      </select>
+    </label>
+    <label>Q <input id="qInput" type="number" min="20" max="85" value="45" style="width:62px" /></label>
+    <label><input id="dirtyChk" type="checkbox" checked /> Show Dirty Rects</label>
+    <button class="primary" id="connBtn">Connect</button>
+    <button id="takeOverBtn">Take Over</button>
+    <button id="keyframeBtn">Keyframe</button>
+    <div class="stats">
+      <span id="fpsStat">0.0 FPS</span>
+      <span id="kbpsStat">0.0 KB/s</span>
+      <span id="pktStat">FULL:0 DELTA:0</span>
+    </div>
+  </div>
+
+  <div class="stage-wrap">
+    <canvas id="frameCanvas" width="720" height="448"></canvas>
+    <canvas id="overlayCanvas" width="720" height="448"></canvas>
+    <div id="aiCursor"><span class="arrow"></span><span class="pill" id="aiLabel">AI</span></div>
+  </div>
+
+  <script>
+    const frameCanvas = document.getElementById("frameCanvas");
+    const overlayCanvas = document.getElementById("overlayCanvas");
+    const fctx = frameCanvas.getContext("2d");
+    const octx = overlayCanvas.getContext("2d");
+    const dot = document.getElementById("dot");
+    const pageTitle = document.getElementById("pageTitle");
+    const sizeSel = document.getElementById("sizeSel");
+    const protoSel = document.getElementById("protoSel");
+    const qInput = document.getElementById("qInput");
+    const dirtyChk = document.getElementById("dirtyChk");
+    const connBtn = document.getElementById("connBtn");
+    const takeOverBtn = document.getElementById("takeOverBtn");
+    const keyframeBtn = document.getElementById("keyframeBtn");
+    const fpsStat = document.getElementById("fpsStat");
+    const kbpsStat = document.getElementById("kbpsStat");
+    const pktStat = document.getElementById("pktStat");
+    const aiCursor = document.getElementById("aiCursor");
+    const aiLabel = document.getElementById("aiLabel");
+
+    let ws = null;
+    let takeOver = false;
+    let lastAppliedSeq = 0;
+    let fullCount = 0;
+    let deltaCount = 0;
+    let bytesWindow = 0;
+    let framesWindow = 0;
+    let rectHighlights = [];
+
+    setInterval(() => {
+      fpsStat.textContent = `${framesWindow.toFixed(1)} FPS`;
+      kbpsStat.textContent = `${(bytesWindow / 1024).toFixed(1)} KB/s`;
+      pktStat.textContent = `FULL:${fullCount} DELTA:${deltaCount}`;
+      bytesWindow = 0;
+      framesWindow = 0;
+    }, 1000);
+
+    function drawOverlay() {
+      octx.clearRect(0, 0, overlayCanvas.width, overlayCanvas.height);
+      if (!dirtyChk.checked) return;
+      const now = performance.now();
+      rectHighlights = rectHighlights.filter(r => now - r.ts < 600);
+      for (const r of rectHighlights) {
+        const alpha = Math.max(0.15, 1 - (now - r.ts) / 600);
+        octx.strokeStyle = r.full ? `rgba(59,130,246,${alpha})` : `rgba(34,197,94,${alpha})`;
+        octx.lineWidth = 2;
+        octx.strokeRect(r.x + 1, r.y + 1, r.w - 2, r.h - 2);
+      }
+    }
+    setInterval(drawOverlay, 60);
+
+    async function drawJpegSlice(blob, x, y, w, h) {
+      const bmp = await createImageBitmap(blob);
+      fctx.drawImage(bmp, x, y, w, h);
+      bmp.close();
+    }
+
+    async function handleBinary(buf) {
+      bytesWindow += buf.byteLength;
+      const proto = protoSel.value;
+      if (proto === "raw_jpeg") {
+        await drawJpegSlice(new Blob([buf], { type: "image/jpeg" }), 0, 0, frameCanvas.width, frameCanvas.height);
+        fullCount++;
+        framesWindow++;
+        return;
+      }
+      const dv = new DataView(buf);
+      if (buf.byteLength < 16 || dv.getUint8(0) !== 0x42 || dv.getUint8(1) !== 0x53) return;
+      const frameType = dv.getUint8(3);
+      const seq = dv.getUint32(4, true);
+      const baseSeq = dv.getUint32(8, true);
+      const rectCount = dv.getUint16(12, true);
+      if (frameType === 2 && baseSeq !== lastAppliedSeq) {
+        ws?.send(JSON.stringify({ type: "keyframe_req", last_seq: lastAppliedSeq }));
+        return;
+      }
+      let offset = 16;
+      const jobs = [];
+      for (let i = 0; i < rectCount; i++) {
+        const rx = dv.getUint16(offset, true);
+        const ry = dv.getUint16(offset + 2, true);
+        const rw = dv.getUint16(offset + 4, true);
+        const rh = dv.getUint16(offset + 6, true);
+        const jlen = dv.getUint32(offset + 8, true);
+        offset += 12;
+        const slice = buf.slice(offset, offset + jlen);
+        offset += jlen;
+        jobs.push(drawJpegSlice(new Blob([slice], { type: "image/jpeg" }), rx, ry, rw, rh));
+        rectHighlights.push({ x: rx, y: ry, w: rw, h: rh, full: frameType === 1, ts: performance.now() });
+      }
+      await Promise.all(jobs);
+      lastAppliedSeq = seq;
+      if (frameType === 1) fullCount++; else if (frameType === 2) deltaCount++;
+      framesWindow++;
+      ws?.send(JSON.stringify({ type: "ack", seq }));
+    }
+
+    async function connect() {
+      if (ws) { ws.close(); return; }
+      const [w, h] = sizeSel.value.split("x").map(Number);
+      frameCanvas.width = w; frameCanvas.height = h;
+      overlayCanvas.width = w; overlayCanvas.height = h;
+      lastAppliedSeq = 0; fullCount = 0; deltaCount = 0;
+
+      const tokRes = await fetch("/api/v1/agent/browser/dev-token", { method: "POST" });
+      if (!tokRes.ok) { alert("Dev token endpoint disabled or unavailable"); return; }
+      const { token } = await tokRes.json();
+
+      const tRes = await fetch("/api/v1/agent/browser/stream-ticket", {
+        method: "POST",
+        headers: { "Authorization": `Bearer ${token}`, "Content-Type": "application/json" },
+        body: "{}"
+      });
+      const { ticket } = await tRes.json();
+      const proto = protoSel.value;
+      const q = Number(qInput.value) || 45;
+      const wsProto = location.protocol === "https:" ? "wss" : "ws";
+      ws = new WebSocket(`${wsProto}://${location.host}/api/v1/agent/browser/stream?ticket=${encodeURIComponent(ticket)}&w=${w}&h=${h}&q=${q}&fps=15&proto=${proto}`);
+      ws.binaryType = "arraybuffer";
+      ws.onopen = () => { dot.classList.add("ok"); connBtn.textContent = "Disconnect"; };
+      ws.onclose = () => { dot.classList.remove("ok"); connBtn.textContent = "Connect"; ws = null; };
+      ws.onmessage = async (ev) => {
+        if (typeof ev.data === "string") {
+          const msg = JSON.parse(ev.data);
+          if (msg.type === "status") {
+            pageTitle.textContent = `${msg.title || msg.url}`;
+          } else if (msg.type === "cursor") {
+            const sx = (msg.x / 1280) * frameCanvas.width;
+            const sy = (msg.y / 800) * frameCanvas.height;
+            aiCursor.style.transform = `translate(${sx}px,${sy}px)`;
+            aiLabel.textContent = msg.label || msg.action;
+          }
+          return;
+        }
+        await handleBinary(ev.data);
+      };
+    }
+
+    connBtn.onclick = connect;
+    takeOverBtn.onclick = () => {
+      takeOver = !takeOver;
+      takeOverBtn.classList.toggle("active", takeOver);
+      ws?.send(JSON.stringify({ type: "take_over", active: takeOver }));
+      aiCursor.style.display = takeOver ? "none" : "flex";
+    };
+    keyframeBtn.onclick = () => ws?.send(JSON.stringify({ type: "keyframe_req", last_seq: lastAppliedSeq }));
+
+    function mapCoords(ev) {
+      const rect = frameCanvas.getBoundingClientRect();
+      const vx = ev.clientX - rect.left;
+      const vy = ev.clientY - rect.top;
+      return {
+        x: Math.max(0, Math.min(1279, Math.round((vx / frameCanvas.width) * 1280))),
+        y: Math.max(0, Math.min(799, Math.round((vy / frameCanvas.height) * 800))),
+      };
+    }
+
+    frameCanvas.addEventListener("mousedown", (ev) => {
+      if (!takeOver || !ws) return;
+      const p = mapCoords(ev);
+      ws.send(JSON.stringify({ type: "mouse", eventType: "mousePressed", x: p.x, y: p.y, button: "left", clickCount: 1 }));
+    });
+    frameCanvas.addEventListener("mouseup", (ev) => {
+      if (!takeOver || !ws) return;
+      const p = mapCoords(ev);
+      ws.send(JSON.stringify({ type: "mouse", eventType: "mouseReleased", x: p.x, y: p.y, button: "left", clickCount: 1 }));
+    });
+    window.addEventListener("keydown", (ev) => {
+      if (!takeOver || !ws) return;
+      ws.send(JSON.stringify({ type: "key", eventType: "keyDown", key: ev.key, code: ev.code, text: ev.key.length === 1 ? ev.key : "" }));
+      ws.send(JSON.stringify({ type: "key", eventType: "keyUp", key: ev.key, code: ev.code }));
+    });
+  </script>
+</body>
+</html>
