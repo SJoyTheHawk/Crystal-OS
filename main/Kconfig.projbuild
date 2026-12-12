@@ -26,7 +26,7 @@ config CRYSTAL_KIOSK_APP
         Stable ID of the intended kiosk application. The build validates this
         against the firmware-owned app list and starts only that app. This
         experimental profile is not yet qualified for deployment.
-        Supported IDs: clock, weather, calculator, card_reader; video on P4.
+        Supported IDs: clock, weather, calculator, card_reader; video, bubstal_ops on P4.
         card_reader is a lifecycle skeleton without access-control hardware.
 
 endmenu

@@ -41,6 +41,9 @@
 #if !CONFIG_CRYSTAL_MODE_KIOSK || defined(CRYSTAL_KIOSK_APP_VIDEO)
 #include "video_app.hpp"
 #endif
+#if !CONFIG_CRYSTAL_MODE_KIOSK || defined(CRYSTAL_KIOSK_APP_BUBSTAL_OPS)
+#include "bubstal_ops_app.hpp"
+#endif
 #endif
 #include "crystal_crash.h"
 #include "crystal_update.h"
@@ -117,6 +120,9 @@ static CrystalApp *make_calculator_app() { return new CalculatorApp(); }
 #if !CONFIG_CRYSTAL_MODE_KIOSK || defined(CRYSTAL_KIOSK_APP_VIDEO)
 static CrystalApp *make_video_app() { return new VideoApp(); }
 #endif
+#if !CONFIG_CRYSTAL_MODE_KIOSK || defined(CRYSTAL_KIOSK_APP_BUBSTAL_OPS)
+static CrystalApp *make_bubstal_ops_app() { return new BubstalOpsApp(); }
+#endif
 #endif
 
 #if !CONFIG_CRYSTAL_MODE_KIOSK
@@ -157,6 +163,9 @@ static const CrystalAppEntry kApps[] = {
 #endif
 #if CONFIG_IDF_TARGET_ESP32P4 && (!CONFIG_CRYSTAL_MODE_KIOSK || defined(CRYSTAL_KIOSK_APP_VIDEO))
     {"video", make_video_app, true, 6},
+#endif
+#if CONFIG_IDF_TARGET_ESP32P4 && (!CONFIG_CRYSTAL_MODE_KIOSK || defined(CRYSTAL_KIOSK_APP_BUBSTAL_OPS))
+    {"bubstal_ops", make_bubstal_ops_app, true, 7},
 #endif
 };
 

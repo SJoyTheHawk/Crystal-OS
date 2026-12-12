@@ -223,13 +223,17 @@ Point2D map_remote_to_viewport(int remote_x, int remote_y, int vp_w, int vp_h, i
 
 size_t format_ack_json(char *out, size_t cap, uint32_t seq)
 {
-    return finalize_snprintf(out, cap, std::snprintf(out, cap, "{\"type\":\"ack\",\"seq\":%u}", seq));
+    return finalize_snprintf(out, cap,
+                             std::snprintf(out, cap, "{\"type\":\"ack\",\"seq\":%lu}",
+                                           static_cast<unsigned long>(seq)));
 }
 
 size_t format_keyframe_req_json(char *out, size_t cap, uint32_t last_seq)
 {
     return finalize_snprintf(
-        out, cap, std::snprintf(out, cap, "{\"type\":\"keyframe_req\",\"last_seq\":%u}", last_seq));
+        out, cap,
+        std::snprintf(out, cap, "{\"type\":\"keyframe_req\",\"last_seq\":%lu}",
+                      static_cast<unsigned long>(last_seq)));
 }
 
 size_t format_take_over_json(char *out, size_t cap, bool active)

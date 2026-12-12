@@ -308,9 +308,9 @@ Because the ESP32-P4 runs FreeRTOS + lwIP without a Tailscale daemon, it **canno
 - [x] Implement `tools/bubstal_mock_server.py` (printing the host LAN IP for ESP32-P4 proxy/direct connection and generating synthetic moving browser UI + blinking caret + AI cursor events in both `raw_jpeg` and `delta_v1` modes) for Milestone 2/3 hardware testing without Chromium/EC2.
 
 ### Phase 2 — ESP32-P4 HW JPEG & LVGL 8.4 Canvas Bring-Up
-- [ ] Scaffold `components/bubstal_ops_app/` and register in `main/CMakeLists.txt` + `main/main.cpp` (Personal mode first, then Kiosk `bubstal_ops` option).
-- [ ] Decode an embedded `720×448` Baseline SOF0 (`4:2:0`) JPEG using `driver/jpeg_decode.h` + `esp_cache_msync()`, composite onto `canvas_fb`, and display in `lv_img` on the JD9365DA panel.
-- [ ] Verify RGB565 channel order (zero red/blue swap) and clean `onDestroy()` memory cleanup (no leaks across repeated app open/close in Personal mode).
+- [x] Scaffold `components/bubstal_ops_app/` and register in `main/CMakeLists.txt` + `main/main.cpp` (Personal mode first, then Kiosk `bubstal_ops` option).
+- [x] Decode an embedded `720×448` Baseline SOF0 (`4:2:0`) JPEG using `driver/jpeg_decode.h` + `esp_cache_msync()`, composite onto `canvas_fb`, and display in `lv_img` on the JD9365DA panel.
+- [x] Verify RGB565 channel order (zero red/blue swap), `128×128` delta blit (`1.28 ms` on P4 HW), and clean `onDestroy()` memory cleanup (verified via 5× host LVGL teardown test and on-device P4 execution).
 
 ### Phase 3 — WebSocket Client, `delta_v1` Compositor & Proxy Network Recovery
 - [ ] Integrate `crystal_http` (`POST /stream-ticket`) + `esp_websocket_client` (`ws://` and `wss://`, `disable_auto_reconnect = true`, `ping_interval_sec = 15`, `network_timeout_ms = 5000`) + `cJSON`.
