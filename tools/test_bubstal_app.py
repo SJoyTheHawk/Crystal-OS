@@ -19,6 +19,37 @@ STUB = r'''
 #include <cassert>
 #include <cstdint>
 #include <cstdio>
+#include <cstring>
+#include <map>
+#include <string>
+
+class CrystalState {
+public:
+    explicit CrystalState(const char *, bool = false) {}
+    bool get(const char *key, void *value, size_t *length) const {
+        auto it = kv_.find(key);
+        if (it == kv_.end() || !length) return false;
+        if (*length < it->second.size()) return false;
+        std::memcpy(value, it->second.data(), it->second.size());
+        *length = it->second.size();
+        return true;
+    }
+    bool set(const char *key, const void *value, size_t length) {
+        kv_[key] = std::string(static_cast<const char *>(value), length);
+        return true;
+    }
+    bool erase(const char *key) { kv_.erase(key); return true; }
+    bool get_u32(const char *key, uint32_t *value) const {
+        auto it = u32_.find(key);
+        if (it == u32_.end() || !value) return false;
+        *value = it->second;
+        return true;
+    }
+    bool set_u32(const char *key, uint32_t value) { u32_[key] = value; return true; }
+private:
+    std::map<std::string, std::string> kv_;
+    std::map<std::string, uint32_t> u32_;
+};
 
 class CrystalApp {
 public:
@@ -29,9 +60,13 @@ public:
     virtual bool onPause() { return true; }
     virtual bool onResume() { return true; }
     lv_area_t getVisualArea() { return {0, 40, 719, 719}; }
+    CrystalState &state() { return state_; }
+    const CrystalState &state() const { return state_; }
     CrystalResources resources_;
     bool trackObject(lv_obj_t *object);
     void setStartupBudget(unsigned) {}
+private:
+    CrystalState state_{"Bubstal Ops"};
 };
 '''
 
@@ -110,6 +145,15 @@ int main()
     assert(std::strstr(lv_label_get_text(app.info_label_), "DELTA 128x128 OK") != nullptr);
     capture_ppm(disp, "bubstal_delta.ppm");
 
+    const bool initial_proto = app.cfg_.use_delta_v1;
+    lv_event_send(app.btn_proto_, LV_EVENT_CLICKED, &app);
+    assert(app.cfg_.use_delta_v1 == !initial_proto);
+    bubstal::BubstalConfig reloaded{};
+    bubstal::load_config(app.state(), &reloaded);
+    assert(reloaded.use_delta_v1 == !initial_proto);
+    lv_event_send(app.btn_proto_, LV_EVENT_CLICKED, &app);
+    assert(app.cfg_.use_delta_v1 == initial_proto);
+
     assert(app.onPause());
     assert(app.onResume());
     assert(app.onDestroy());
@@ -159,6 +203,7 @@ add_executable(check
     "{work}/check.cpp"
     "{ROOT}/components/bubstal_ops_app/src/bubstal_proto.cpp"
     "{ROOT}/components/bubstal_ops_app/src/bubstal_decoder.cpp"
+    "{ROOT}/components/bubstal_ops_app/src/bubstal_net.cpp"
     "{ROOT}/components/bubstal_ops_app/src/bubstal_ops_app.cpp"
     "{ROOT}/components/bubstal_ops_app/src/bubstal_icon.c"
     "{ROOT}/components/crystal_package/src/crystal_resources.cpp"

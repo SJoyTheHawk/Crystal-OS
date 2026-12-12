@@ -102,4 +102,55 @@ StreamEndpoints build_endpoints_from_base_url(const char *base_url, const char *
 
 const char *parse_status_name(ParseStatus status);
 
+// Pure WebSocket frame/fragment reassembler (handles both payload_offset chunking
+// and RFC 6455 FIN=0 -> opcode=0x00 continuations while ignoring control frames).
+class WsReassembler {
+public:
+    enum class Status : uint8_t {
+        NeedMore = 0,
+        ReadyText,
+        ReadyBinary,
+        IgnoreControl,
+        Overflow,
+        ProtocolError,
+    };
+
+    struct Result {
+        Status status = Status::NeedMore;
+        const uint8_t *data = nullptr;
+        size_t len = 0;
+    };
+
+    void configure(uint8_t *text_buf, size_t text_cap, uint8_t *bin_buf, size_t bin_cap);
+    void set_binary_buffer(uint8_t *bin_buf, size_t bin_cap);
+    void reset();
+
+    Result feed(uint8_t op_code, bool fin, int payload_len, int payload_offset,
+                const uint8_t *chunk, int chunk_len);
+
+private:
+    uint8_t *text_buf_ = nullptr;
+    size_t text_cap_ = 0;
+    uint8_t *bin_buf_ = nullptr;
+    size_t bin_cap_ = 0;
+
+    bool active_ = false;
+    bool dropping_ = false;
+    uint8_t active_opcode_ = 0;
+    size_t received_ = 0;
+};
+
+enum class NetState : uint8_t {
+    Idle = 0,
+    ConfigError,
+    NetDown,
+    FetchTicket,
+    WsConnecting,
+    Streaming,
+    BackoffWait,
+};
+
+const char *net_state_name(NetState state);
+uint32_t next_backoff_ms(uint32_t current_ms);
+
 } // namespace bubstal

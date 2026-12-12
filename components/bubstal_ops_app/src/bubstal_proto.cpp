@@ -432,4 +432,136 @@ const char *parse_status_name(ParseStatus status)
     return "unknown";
 }
 
+void WsReassembler::configure(uint8_t *text_buf, size_t text_cap, uint8_t *bin_buf, size_t bin_cap)
+{
+    text_buf_ = text_buf;
+    text_cap_ = text_cap;
+    bin_buf_ = bin_buf;
+    bin_cap_ = bin_cap;
+    reset();
+}
+
+void WsReassembler::set_binary_buffer(uint8_t *bin_buf, size_t bin_cap)
+{
+    bin_buf_ = bin_buf;
+    bin_cap_ = bin_cap;
+}
+
+void WsReassembler::reset()
+{
+    active_ = false;
+    dropping_ = false;
+    active_opcode_ = 0;
+    received_ = 0;
+}
+
+WsReassembler::Result WsReassembler::feed(uint8_t op_code, bool fin, int payload_len, int payload_offset,
+                                          const uint8_t *chunk, int chunk_len)
+{
+    Result out{};
+    if (op_code >= 0x08) {
+        out.status = Status::IgnoreControl;
+        return out;
+    }
+    if (chunk_len < 0 || payload_offset < 0 || (!chunk && chunk_len > 0)) {
+        reset();
+        out.status = Status::ProtocolError;
+        return out;
+    }
+
+    const bool end_of_ws_frame =
+        (payload_len <= 0) || (static_cast<int64_t>(payload_offset) + chunk_len >= payload_len);
+    const bool complete = fin && end_of_ws_frame;
+
+    if (dropping_) {
+        if (complete) {
+            dropping_ = false;
+        }
+        out.status = Status::NeedMore;
+        return out;
+    }
+
+    if (op_code == 0x01 || op_code == 0x02) {
+        if (!active_ || payload_offset == 0) {
+            active_ = true;
+            active_opcode_ = op_code;
+            received_ = 0;
+        } else if (op_code != active_opcode_) {
+            reset();
+            dropping_ = !complete;
+            out.status = Status::ProtocolError;
+            return out;
+        }
+    } else if (op_code == 0x00) {
+        if (!active_) {
+            dropping_ = !complete;
+            out.status = Status::ProtocolError;
+            return out;
+        }
+    } else {
+        reset();
+        dropping_ = !complete;
+        out.status = Status::ProtocolError;
+        return out;
+    }
+
+    uint8_t *dst = (active_opcode_ == 0x01) ? text_buf_ : bin_buf_;
+    const size_t cap = (active_opcode_ == 0x01) ? text_cap_ : bin_cap_;
+    const size_t extra = (active_opcode_ == 0x01) ? 1 : 0;
+
+    if (!dst || cap <= extra ||
+        (payload_len > 0 && payload_offset == 0 && static_cast<size_t>(payload_len) + extra > cap) ||
+        received_ + static_cast<size_t>(chunk_len) + extra > cap) {
+        reset();
+        dropping_ = !complete;
+        out.status = Status::Overflow;
+        return out;
+    }
+
+    if (chunk_len > 0) {
+        std::memcpy(dst + received_, chunk, static_cast<size_t>(chunk_len));
+        received_ += static_cast<size_t>(chunk_len);
+    }
+
+    if (!complete) {
+        out.status = Status::NeedMore;
+        return out;
+    }
+
+    if (active_opcode_ == 0x01) {
+        dst[received_] = '\0';
+        out.status = Status::ReadyText;
+    } else {
+        out.status = Status::ReadyBinary;
+    }
+    out.data = dst;
+    out.len = received_;
+    active_ = false;
+    active_opcode_ = 0;
+    received_ = 0;
+    return out;
+}
+
+const char *net_state_name(NetState state)
+{
+    switch (state) {
+        case NetState::Idle: return "IDLE";
+        case NetState::ConfigError: return "CONFIG_ERROR";
+        case NetState::NetDown: return "NET_DOWN";
+        case NetState::FetchTicket: return "FETCH_TICKET";
+        case NetState::WsConnecting: return "WS_CONNECTING";
+        case NetState::Streaming: return "STREAMING";
+        case NetState::BackoffWait: return "BACKOFF_WAIT";
+    }
+    return "UNKNOWN";
+}
+
+uint32_t next_backoff_ms(uint32_t current_ms)
+{
+    if (current_ms == 0) return 1000;
+    if (current_ms >= 15000) return 15000;
+    const uint32_t doubled = current_ms * 2;
+    return doubled > 15000 ? 15000 : doubled;
+}
+
 } // namespace bubstal

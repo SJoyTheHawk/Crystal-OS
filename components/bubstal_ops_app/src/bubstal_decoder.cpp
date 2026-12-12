@@ -9,8 +9,10 @@
 #include "driver/jpeg_decode.h"
 #include "esp_cache.h"
 #include "esp_heap_caps.h"
+#include "esp_jpeg_dec.h"
 #include "esp_log.h"
 #include "esp_timer.h"
+#include "lvgl.h"
 #endif
 
 namespace bubstal {
@@ -82,7 +84,7 @@ bool BubstalDecoder::init(uint16_t canvas_w, uint16_t canvas_h)
 
     jpeg_decode_engine_cfg_t eng_cfg = {
         .intr_priority = 1,
-        .timeout_ms = 50,
+        .timeout_ms = 100,
         .flags = {
             .allow_pd = 0,
         },
@@ -117,6 +119,10 @@ bool BubstalDecoder::init(uint16_t canvas_w, uint16_t canvas_h)
 void BubstalDecoder::deinit()
 {
 #ifdef ESP_PLATFORM
+    if (sw_jpgd_handle_) {
+        jpeg_dec_close(static_cast<jpeg_dec_handle_t>(sw_jpgd_handle_));
+        sw_jpgd_handle_ = nullptr;
+    }
     if (jpgd_handle_) {
         jpeg_del_decoder_engine(static_cast<jpeg_decoder_handle_t>(jpgd_handle_));
         jpgd_handle_ = nullptr;
@@ -197,6 +203,11 @@ bool BubstalDecoder::decode_and_blit_rect(uint16_t x, uint16_t y, uint16_t w, ui
         return false;
     }
 
+    // ESP32-P4 HW JPEG DMA2D uses hb_length=48 for YUV420->RGB565 and stalls if width < 48.
+    if (w < 48) {
+        return decode_sw_and_blit(x, y, w, h, jpeg_data, jpeg_len, out_decode_us);
+    }
+
     const uint16_t aligned_w = align_up_16(w);
     const uint16_t aligned_h = align_up_16(h);
     if (static_cast<size_t>(aligned_w) * static_cast<size_t>(aligned_h) * 2u > scratch_alloc_size_) {
@@ -226,6 +237,9 @@ bool BubstalDecoder::decode_and_blit_rect(uint16_t x, uint16_t y, uint16_t w, ui
     if (err != ESP_OK) {
         ESP_LOGW(TAG, "jpeg_decoder_process failed: %s (%ux%u, len=%zu)",
                  esp_err_to_name(err), w, h, jpeg_len);
+        if (w <= 64 && h <= 64) {
+            return decode_sw_and_blit(x, y, w, h, jpeg_data, jpeg_len, out_decode_us);
+        }
         return false;
     }
 
@@ -291,6 +305,66 @@ bool BubstalDecoder::decode_and_blit_rect(uint16_t x, uint16_t y, uint16_t w, ui
         *out_decode_us = 1850;
     }
     return true;
+#endif
+}
+
+bool BubstalDecoder::decode_sw_and_blit(uint16_t x, uint16_t y, uint16_t w, uint16_t h,
+                                          const uint8_t *jpeg_data, size_t jpeg_len,
+                                          uint32_t *out_decode_us)
+{
+#ifdef ESP_PLATFORM
+    const int64_t t0 = esp_timer_get_time();
+    if (!sw_jpgd_handle_) {
+        jpeg_dec_config_t config = DEFAULT_JPEG_DEC_CONFIG();
+        config.output_type = LV_COLOR_16_SWAP ? JPEG_PIXEL_FORMAT_RGB565_BE : JPEG_PIXEL_FORMAT_RGB565_LE;
+        jpeg_dec_handle_t dec = nullptr;
+        if (jpeg_dec_open(&config, &dec) != JPEG_ERR_OK || !dec) {
+            ESP_LOGW(TAG, "esp_new_jpeg open failed");
+            return false;
+        }
+        sw_jpgd_handle_ = dec;
+    }
+
+    jpeg_dec_io_t io{};
+    io.inbuf = const_cast<uint8_t *>(jpeg_data);
+    io.inbuf_len = static_cast<int>(jpeg_len);
+    jpeg_dec_header_info_t info{};
+    int out_len = 0;
+    auto dec = static_cast<jpeg_dec_handle_t>(sw_jpgd_handle_);
+    if (jpeg_dec_parse_header(dec, &io, &info) != JPEG_ERR_OK ||
+        info.width != w || info.height != h ||
+        jpeg_dec_get_outbuf_len(dec, &out_len) != JPEG_ERR_OK ||
+        out_len <= 0 || static_cast<size_t>(out_len) > scratch_alloc_size_) {
+        ESP_LOGW(TAG, "SW JPEG header/size invalid (%ux%u, out=%d)", w, h, out_len);
+        return false;
+    }
+
+    io.outbuf = scratch_rgb565_;
+    if (jpeg_dec_process(dec, &io) != JPEG_ERR_OK) {
+        ESP_LOGW(TAG, "SW JPEG decode failed (%ux%u, len=%zu)", w, h, jpeg_len);
+        return false;
+    }
+
+    const size_t row_bytes = static_cast<size_t>(w) * 2u;
+    const size_t dst_stride = static_cast<size_t>(canvas_w_) * 2u;
+    for (uint16_t row = 0; row < h; ++row) {
+        std::memcpy(canvas_fb_ + static_cast<size_t>(y + row) * dst_stride + static_cast<size_t>(x) * 2u,
+                    scratch_rgb565_ + static_cast<size_t>(row) * row_bytes,
+                    row_bytes);
+    }
+    if (out_decode_us) {
+        *out_decode_us = static_cast<uint32_t>(esp_timer_get_time() - t0);
+    }
+    return true;
+#else
+    (void)x;
+    (void)y;
+    (void)w;
+    (void)h;
+    (void)jpeg_data;
+    (void)jpeg_len;
+    (void)out_decode_us;
+    return false;
 #endif
 }
 

@@ -68,6 +68,47 @@ def main() -> None:
         max_fps=args.fps,
     )
     app = create_app(cfg)
+    srv = app.state.bubstal
+    freeze_state = {"frozen": False, "last_img": None}
+    orig_render = srv.browser.render_frame
+
+    def maybe_frozen_render():
+        if freeze_state["frozen"] and freeze_state["last_img"] is not None:
+            return freeze_state["last_img"]
+        img = orig_render()
+        freeze_state["last_img"] = img
+        return img
+
+    srv.browser.render_frame = maybe_frozen_render
+
+    from starlette.responses import JSONResponse
+    from starlette.routing import Route
+
+    async def debug_freeze(request):
+        q = request.query_params.get("active")
+        if q is not None:
+            freeze_state["frozen"] = q.lower() in ("1", "true", "yes", "on")
+        return JSONResponse({"frozen": freeze_state["frozen"]})
+
+    async def debug_stats(_):
+        viewers = [
+            {
+                "id": v.viewer_id[:8],
+                "proto": v.config.proto,
+                "seq": v.seq,
+                "last_sent_seq": v.last_sent_seq,
+                "last_acked_seq": v.last_acked_seq,
+                "in_flight": v.in_flight,
+            }
+            for v in srv.hub._viewers.values()
+        ]
+        return JSONResponse({"frozen": freeze_state["frozen"], "viewers": viewers})
+
+    app.router.routes.extend([
+        Route("/debug/freeze", debug_freeze, methods=["POST", "GET"]),
+        Route("/debug/stats", debug_stats, methods=["GET"]),
+    ])
+
     dev_jwt = create_dev_jwt(cfg.jwt_secret, subject="esp32-p4-mock", ttl_sec=86400)
     lan_ip = _detect_lan_ip()
 

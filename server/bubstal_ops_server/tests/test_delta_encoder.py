@@ -87,7 +87,7 @@ def test_rect_clustering_cap_and_full_fallback() -> None:
     assert 1 <= len(rects) <= 8
     for r in rects:
         assert r.x % 16 == 0 and r.y % 16 == 0 and r.w % 16 == 0 and r.h % 16 == 0
-        assert r.w > 0 and r.h > 0
+        assert r.w >= 48 and r.h > 0
         assert r.x + r.w <= 720 and r.y + r.h <= 448
 
     # >55% dirty ratio triggers FULL keyframe fallback.

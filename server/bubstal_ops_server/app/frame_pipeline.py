@@ -265,6 +265,18 @@ def cluster_dirty_blocks(
             active[key] = r
     merged_vert.extend(active.values())
 
+    # ESP32-P4 HW JPEG decoder uses DMA2D block width hb=48 for YUV420->RGB565.
+    # Ensure every rect is at least 3 macroblocks (48 px) wide so HW decode never stalls.
+    if cols >= 3:
+        min_padded: list[Rect] = []
+        for r in merged_vert:
+            if r.w < 3:
+                nx = min(r.x, cols - 3)
+                min_padded.append(Rect(nx, r.y, 3, r.h))
+            else:
+                min_padded.append(r)
+        merged_vert = min_padded
+
     # 3. Coalesce overlapping/touching grid rects when doing so adds negligible wasted
     #    area (<= 2 grid blocks: saves a ~600B JPEG header and extra HW decode pass),
     #    then greedily merge minimal-waste pairs until len <= max_rects.

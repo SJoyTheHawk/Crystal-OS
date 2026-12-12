@@ -69,6 +69,11 @@ private:
     uint8_t *input_buf_ = nullptr;
     size_t input_alloc_size_ = 0;
     void *jpgd_handle_ = nullptr;
+    void *sw_jpgd_handle_ = nullptr;
+
+    bool decode_sw_and_blit(uint16_t x, uint16_t y, uint16_t w, uint16_t h,
+                            const uint8_t *jpeg_data, size_t jpeg_len,
+                            uint32_t *out_decode_us);
 };
 
 } // namespace bubstal

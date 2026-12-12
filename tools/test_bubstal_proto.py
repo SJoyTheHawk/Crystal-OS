@@ -226,6 +226,67 @@ void test_endpoint_builder()
     assert(!bad_scheme.valid && std::string(bad_scheme.error) == "unsupported_scheme");
 }
 
+void test_ws_reassembler_and_backoff()
+{
+    uint8_t text_buf[64]{};
+    uint8_t bin_buf_a[128]{};
+    uint8_t bin_buf_b[128]{};
+
+    WsReassembler asm_rx;
+    asm_rx.configure(text_buf, sizeof(text_buf), bin_buf_a, sizeof(bin_buf_a));
+
+    // 1. Read-chunked single WS binary frame (same op_code=0x02, payload_offset advances)
+    const uint8_t part1[10] = {1, 2, 3, 4, 5, 6, 7, 8, 9, 10};
+    const uint8_t part2[6] = {11, 12, 13, 14, 15, 16};
+    auto r1 = asm_rx.feed(0x02, true, 16, 0, part1, 10);
+    assert(r1.status == WsReassembler::Status::NeedMore);
+
+    // Interleaved ping control frame must not disturb reassembly
+    const uint8_t ping[2] = {0xAA, 0xBB};
+    auto rp = asm_rx.feed(0x09, true, 2, 0, ping, 2);
+    assert(rp.status == WsReassembler::Status::IgnoreControl);
+
+    auto r2 = asm_rx.feed(0x02, true, 16, 10, part2, 6);
+    assert(r2.status == WsReassembler::Status::ReadyBinary);
+    assert(r2.len == 16);
+    assert(r2.data == bin_buf_a);
+    assert(r2.data[0] == 1 && r2.data[15] == 16);
+
+    // Swap binary buffer as net event loop does
+    asm_rx.set_binary_buffer(bin_buf_b, sizeof(bin_buf_b));
+
+    // 2. RFC 6455 fragmented text message (fin=0 op=0x01 -> fin=1 op=0x00)
+    const char *t1 = "{\"type\":\"cur";
+    const char *t2 = "sor\"}";
+    auto rt1 = asm_rx.feed(0x01, false, 12, 0, reinterpret_cast<const uint8_t *>(t1), 12);
+    assert(rt1.status == WsReassembler::Status::NeedMore);
+    auto rt2 = asm_rx.feed(0x00, true, 5, 0, reinterpret_cast<const uint8_t *>(t2), 5);
+    assert(rt2.status == WsReassembler::Status::ReadyText);
+    assert(rt2.len == 17);
+    assert(std::string(reinterpret_cast<const char *>(rt2.data)) == "{\"type\":\"cursor\"}");
+
+    // 3. Overflow binary frame must reject and drain trailing fragment cleanly
+    uint8_t big_head[80]{};
+    auto ro1 = asm_rx.feed(0x02, false, 80, 0, big_head, 80);
+    assert(ro1.status == WsReassembler::Status::NeedMore);
+    auto ro2 = asm_rx.feed(0x00, true, 80, 0, big_head, 80);
+    assert(ro2.status == WsReassembler::Status::Overflow);
+
+    // Next normal binary frame recovers cleanly
+    auto ok_after = asm_rx.feed(0x02, true, 4, 0, part1, 4);
+    assert(ok_after.status == WsReassembler::Status::ReadyBinary);
+    assert(ok_after.len == 4);
+
+    // 4. Backoff schedule: 1s -> 2s -> 4s -> 8s -> 15s -> 15s
+    assert(next_backoff_ms(0) == 1000);
+    assert(next_backoff_ms(1000) == 2000);
+    assert(next_backoff_ms(2000) == 4000);
+    assert(next_backoff_ms(4000) == 8000);
+    assert(next_backoff_ms(8000) == 15000);
+    assert(next_backoff_ms(15000) == 15000);
+    assert(std::string(net_state_name(NetState::Streaming)) == "STREAMING");
+}
+
 } // namespace
 
 int main()
@@ -235,6 +296,7 @@ int main()
     test_coordinate_mapping();
     test_json_formatters();
     test_endpoint_builder();
+    test_ws_reassembler_and_backoff();
     return 0;
 }
 """

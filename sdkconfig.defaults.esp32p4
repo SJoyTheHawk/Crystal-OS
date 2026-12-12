@@ -51,3 +51,6 @@ CONFIG_LV_FONT_MONTSERRAT_24=y
 # The on-chip ECDSA peripheral is unavailable on the tested P4 rev1.3. Keep
 # certificate verification enabled with the software implementation.
 CONFIG_MBEDTLS_HARDWARE_ECDSA_VERIFY=n
+
+# Allow concurrent WebSocket TX (ack / keyframe_req / input) while recv loop is active.
+CONFIG_ESP_WS_CLIENT_SEPARATE_TX_LOCK=y
