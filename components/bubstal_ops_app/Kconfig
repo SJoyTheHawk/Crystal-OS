@@ -21,7 +21,8 @@ config BUBSTAL_USE_DELTA_V1
     default y
     help
         When enabled, requests proto=delta_v1 (16-px aligned dirty rects +
-        NOOP_SYNC keep-alive) instead of proto=raw_jpeg.
+        NOOP_SYNC keep-alive) instead of proto=raw_jpeg. Disable via menuconfig
+        or HUD Settings if targeting a raw_jpeg-only server.
 
 config BUBSTAL_DEFAULT_QUALITY
     int "Default JPEG stream quality (20..90)"

@@ -28,9 +28,22 @@ namespace {
 
 constexpr const char *kNvsKeyUrl = "srv_url";
 constexpr const char *kNvsKeyJwt = "jwt_tok";
-constexpr const char *kNvsKeyProto = "proto_mode";
+constexpr const char *kNvsKeyProto = "proto";
 constexpr const char *kNvsKeyQuality = "quality";
 constexpr const char *kNvsKeyFps = "fps";
+#ifdef ESP_PLATFORM
+constexpr const char *kNvsKeySeed = "seed_h";
+
+uint32_t fnv1a_32(uint32_t h, const void *data, size_t len)
+{
+    const auto *p = static_cast<const uint8_t *>(data);
+    for (size_t i = 0; i < len; ++i) {
+        h ^= p[i];
+        h *= 16777619u;
+    }
+    return h;
+}
+#endif
 
 inline void copy_str(char *dst, size_t cap, const char *src)
 {
@@ -86,6 +99,71 @@ const char *short_route_name(CrystalNetworkType type)
     }
     return "Offline";
 }
+
+struct JpegWireInfo {
+    bool valid_soi = false;
+    bool valid_eoi = false;
+    uint8_t sof_marker = 0;
+    uint16_t width = 0;
+    uint16_t height = 0;
+    uint8_t num_components = 0;
+    uint8_t y_sampling = 0;
+    bool has_sof = false;
+};
+
+JpegWireInfo inspect_jpeg_wire(const uint8_t *buf, size_t len)
+{
+    JpegWireInfo info{};
+    if (!buf || len < 4) return info;
+    info.valid_soi = (buf[0] == 0xFF && buf[1] == 0xD8);
+    info.valid_eoi = (buf[len - 2] == 0xFF && buf[len - 1] == 0xD9);
+    if (!info.valid_soi) return info;
+
+    size_t pos = 2;
+    while (pos + 1 < len) {
+        if (buf[pos] != 0xFF) {
+            ++pos;
+            continue;
+        }
+        while (pos < len && buf[pos] == 0xFF) ++pos;
+        if (pos >= len) break;
+        const uint8_t marker = buf[pos++];
+        if (marker == 0x00 || marker == 0xD8 || marker == 0xD9 || (marker >= 0xD0 && marker <= 0xD7)) {
+            continue;
+        }
+        if (marker == 0xDA) { // SOS - entropy coded scan starts
+            break;
+        }
+        if (pos + 2 > len) break;
+        const uint16_t seg_len = static_cast<uint16_t>((buf[pos] << 8) | buf[pos + 1]);
+        if (seg_len < 2 || pos + seg_len > len) break;
+        if (marker >= 0xC0 && marker <= 0xCF && marker != 0xC4 && marker != 0xC8 && marker != 0xCC) {
+            if (seg_len >= 8) {
+                info.has_sof = true;
+                info.sof_marker = marker;
+                info.height = static_cast<uint16_t>((buf[pos + 3] << 8) | buf[pos + 4]);
+                info.width = static_cast<uint16_t>((buf[pos + 5] << 8) | buf[pos + 6]);
+                info.num_components = buf[pos + 7];
+                if (seg_len >= 10) {
+                    info.y_sampling = buf[pos + 9]; // (H << 4) | V
+                }
+            }
+            break;
+        }
+        pos += seg_len;
+    }
+    return info;
+}
+
+const char *chroma_label(uint8_t num_comp, uint8_t y_samp)
+{
+    if (num_comp == 1) return "GRAY";
+    if (num_comp != 3) return "UNK";
+    if (y_samp == 0x22) return "4:2:0";
+    if (y_samp == 0x21) return "4:2:2";
+    if (y_samp == 0x11) return "4:4:4";
+    return "OTHER";
+}
 #endif
 
 } // namespace
@@ -105,6 +183,31 @@ void load_config(CrystalState &state, BubstalConfig *out)
 #endif
     out->quality = clamp_u8(CONFIG_BUBSTAL_DEFAULT_QUALITY, 20, 90);
     out->fps = clamp_u8(CONFIG_BUBSTAL_DEFAULT_FPS, 1, 30);
+
+    // Refresh stale NVS entries automatically when build-time Kconfig seed changes.
+    uint32_t seed_h = 2166136261u;
+    seed_h = fnv1a_32(seed_h, out->server_url, std::strlen(out->server_url));
+    seed_h = fnv1a_32(seed_h, "|", 1);
+    seed_h = fnv1a_32(seed_h, out->jwt_token, std::strlen(out->jwt_token));
+    const uint8_t seed_flags[3] = {
+        static_cast<uint8_t>(out->use_delta_v1 ? 1u : 0u),
+        out->quality,
+        out->fps,
+    };
+    seed_h = fnv1a_32(seed_h, seed_flags, sizeof(seed_flags));
+
+    uint32_t stored_seed = 0;
+    const bool has_seed = state.get_u32(kNvsKeySeed, &stored_seed);
+    if (!has_seed || stored_seed != seed_h) {
+        ESP_LOGI(TAG, "Kconfig seed updated (0x%08lx -> 0x%08lx); refreshing NVS defaults",
+                 static_cast<unsigned long>(stored_seed), static_cast<unsigned long>(seed_h));
+        (void)state.erase(kNvsKeyUrl);
+        (void)state.erase(kNvsKeyJwt);
+        (void)state.erase(kNvsKeyProto);
+        (void)state.erase(kNvsKeyQuality);
+        (void)state.erase(kNvsKeyFps);
+        (void)state.set_u32(kNvsKeySeed, seed_h);
+    }
 #else
     out->use_delta_v1 = true;
     out->quality = 45;
@@ -134,6 +237,15 @@ void load_config(CrystalState &state, BubstalConfig *out)
     if (state.get_u32(kNvsKeyFps, &u32)) {
         out->fps = clamp_u8(u32, 1, 30);
     }
+
+#ifdef ESP_PLATFORM
+    ESP_LOGI(TAG, "Config loaded: url=%s jwt_len=%u proto=%s q=%u fps=%u",
+             out->server_url,
+             static_cast<unsigned>(std::strlen(out->jwt_token)),
+             out->use_delta_v1 ? "delta_v1" : "raw_jpeg",
+             static_cast<unsigned>(out->quality),
+             static_cast<unsigned>(out->fps));
+#endif
 }
 
 bool save_config(CrystalState &state, const BubstalConfig &cfg)
@@ -295,6 +407,16 @@ struct BubstalNet::Impl {
     uint32_t window_bytes = 0;
     uint32_t window_frames = 0;
 
+    // Wire inspection state (Stage 3A)
+    uint32_t wire_text_count = 0;
+    uint32_t wire_cursor_count = 0;
+    uint32_t wire_bin_count = 0;
+    uint16_t last_jpeg_w = 0;
+    uint16_t last_jpeg_h = 0;
+    uint8_t last_jpeg_sof = 0;
+    uint8_t last_jpeg_samp = 0;
+    bool logged_bad_binary = false;
+
     BubstalTelemetry telemetry{};
 
     void notify_net_watchdog();
@@ -352,14 +474,33 @@ void BubstalNet::Impl::handle_text_message(const char *json, size_t len)
 {
     cJSON *root = cJSON_ParseWithLength(json, len);
     if (!cJSON_IsObject(root)) {
+        ESP_LOGW(TAG, "WS wire text (non-JSON, %u B): %.*s",
+                 static_cast<unsigned>(len), static_cast<int>(std::min<size_t>(len, 192)), json ? json : "");
         cJSON_Delete(root);
         return;
     }
     const cJSON *type_item = cJSON_GetObjectItemCaseSensitive(root, "type");
     const char *type = cJSON_IsString(type_item) ? type_item->valuestring : nullptr;
+    ++wire_text_count;
     if (!type) {
+        ESP_LOGW(TAG, "WS wire text (no type, %u B): %.*s",
+                 static_cast<unsigned>(len), static_cast<int>(std::min<size_t>(len, 192)), json);
         cJSON_Delete(root);
         return;
+    }
+
+    if (std::strcmp(type, "cursor") == 0) {
+        ++wire_cursor_count;
+        if (wire_cursor_count <= 3 || (wire_cursor_count % 50) == 0) {
+            ESP_LOGI(TAG, "WS wire text #%lu [cursor #%lu] (%u B): %.*s",
+                     static_cast<unsigned long>(wire_text_count),
+                     static_cast<unsigned long>(wire_cursor_count),
+                     static_cast<unsigned>(len), static_cast<int>(std::min<size_t>(len, 192)), json);
+        }
+    } else {
+        ESP_LOGI(TAG, "WS wire text #%lu [%s] (%u B): %.*s",
+                 static_cast<unsigned long>(wire_text_count), type,
+                 static_cast<unsigned>(len), static_cast<int>(std::min<size_t>(len, 256)), json);
     }
 
     if (xSemaphoreTake(state_mutex, pdMS_TO_TICKS(30)) == pdTRUE) {
@@ -378,22 +519,38 @@ void BubstalNet::Impl::handle_text_message(const char *json, size_t len)
                          cJSON_IsString(lbl) ? lbl->valuestring : "");
                 ++telemetry.cursor_seq;
             }
-        } else if (std::strcmp(type, "browser_state") == 0) {
+        } else if (std::strcmp(type, "status") == 0 || std::strcmp(type, "browser_state") == 0 ||
+                   std::strcmp(type, "meta") == 0) {
             const cJSON *title = cJSON_GetObjectItemCaseSensitive(root, "title");
             const cJSON *url = cJSON_GetObjectItemCaseSensitive(root, "url");
-            if (cJSON_IsString(title)) {
+            const cJSON *conn = cJSON_GetObjectItemCaseSensitive(root, "connected");
+            if (cJSON_IsString(title) && title->valuestring[0] != '\0') {
                 copy_str(telemetry.page_title, sizeof(telemetry.page_title), title->valuestring);
             }
-            if (cJSON_IsString(url)) {
+            if (cJSON_IsString(url) && url->valuestring[0] != '\0') {
                 copy_str(telemetry.page_url, sizeof(telemetry.page_url), url->valuestring);
+            }
+            if (cJSON_IsBool(conn)) {
+                telemetry.browser_connected = cJSON_IsTrue(conn);
             }
         } else if (std::strcmp(type, "take_over") == 0) {
             const cJSON *active = cJSON_GetObjectItemCaseSensitive(root, "active");
             if (cJSON_IsBool(active)) {
                 telemetry.take_over_active = cJSON_IsTrue(active);
             }
-        } else if (std::strcmp(type, "devtools_error") == 0) {
-            ++telemetry.devtools_error_count;
+        } else if (std::strcmp(type, "devtools") == 0 || std::strcmp(type, "devtools_error") == 0) {
+            const cJSON *lvl = cJSON_GetObjectItemCaseSensitive(root, "level");
+            const bool is_err = !cJSON_IsString(lvl) || std::strcmp(lvl->valuestring, "error") == 0;
+            if (is_err) {
+                ++telemetry.devtools_error_count;
+                const cJSON *txt = cJSON_GetObjectItemCaseSensitive(root, "text");
+                if (!cJSON_IsString(txt)) {
+                    txt = cJSON_GetObjectItemCaseSensitive(root, "message");
+                }
+                if (cJSON_IsString(txt)) {
+                    copy_str(telemetry.last_devtools_msg, sizeof(telemetry.last_devtools_msg), txt->valuestring);
+                }
+            }
         } else if (std::strcmp(type, "error") == 0) {
             const cJSON *msg = cJSON_GetObjectItemCaseSensitive(root, "message");
             if (cJSON_IsString(msg)) {
@@ -434,6 +591,9 @@ void BubstalNet::Impl::ws_event_handler(void *arg, esp_event_base_t, int32_t eve
             impl->ws_drop_event.store(true);
             impl->reassembler.reset();
             if (xSemaphoreTake(impl->state_mutex, pdMS_TO_TICKS(50)) == pdTRUE) {
+                impl->telemetry.take_over_active = false;
+                impl->telemetry.has_cursor = false;
+                impl->telemetry.browser_connected = false;
                 if (close_code == 4401) {
                     copy_str(impl->telemetry.status_detail, sizeof(impl->telemetry.status_detail),
                              "Ticket rejected (4401)");
@@ -459,6 +619,9 @@ void BubstalNet::Impl::ws_event_handler(void *arg, esp_event_base_t, int32_t eve
                          data->error_handle.esp_transport_sock_errno,
                          esp_err_to_name(data->error_handle.esp_tls_last_esp_err));
                 if (xSemaphoreTake(impl->state_mutex, pdMS_TO_TICKS(50)) == pdTRUE) {
+                    impl->telemetry.take_over_active = false;
+                    impl->telemetry.has_cursor = false;
+                    impl->telemetry.browser_connected = false;
                     if (data->error_handle.error_type == WEBSOCKET_ERROR_TYPE_HANDSHAKE &&
                         data->error_handle.esp_ws_handshake_status_code != 0) {
                         std::snprintf(impl->telemetry.status_detail, sizeof(impl->telemetry.status_detail),
@@ -536,19 +699,43 @@ void BubstalNet::Impl::http_ticket_callback(const crystal_http_response_t *respo
     const esp_err_t terr = response ? response->transport_error : ESP_FAIL;
 
     if (response && terr == ESP_OK && status == 200 && response->body && response->body_len > 0) {
-        cJSON *root = cJSON_ParseWithLength(reinterpret_cast<const char *>(response->body), response->body_len);
+        const size_t body_len = response->body_len;
+        const char *body_str = reinterpret_cast<const char *>(response->body);
+        cJSON *root = cJSON_ParseWithLength(body_str, body_len);
         const cJSON *t = cJSON_IsObject(root) ? cJSON_GetObjectItemCaseSensitive(root, "ticket") : nullptr;
+        const cJSON *exp = cJSON_IsObject(root) ? cJSON_GetObjectItemCaseSensitive(root, "expires_in") : nullptr;
         if (cJSON_IsString(t) && t->valuestring && t->valuestring[0] != '\0' &&
             std::strlen(t->valuestring) < sizeof(ticket)) {
             copy_str(ticket, sizeof(ticket), t->valuestring);
             ok = true;
+            ESP_LOGI(TAG, "Ticket HTTP 200 (%u B): ticket_len=%u prefix=%.8s... expires_in=%d",
+                     static_cast<unsigned>(body_len),
+                     static_cast<unsigned>(std::strlen(ticket)),
+                     ticket,
+                     cJSON_IsNumber(exp) ? exp->valueint : -1);
+            // Log full keys/structure once with ticket redacted for schema verification
+            for (const cJSON *child = root->child; child != nullptr; child = child->next) {
+                if (child->string && std::strcmp(child->string, "ticket") != 0) {
+                    char *val_str = cJSON_PrintUnformatted(child);
+                    ESP_LOGI(TAG, "  ticket JSON field: %s=%s", child->string, val_str ? val_str : "?");
+                    if (val_str) cJSON_free(val_str);
+                }
+            }
         } else {
+            ESP_LOGW(TAG, "Ticket HTTP 200 invalid JSON (%u B): %.*s",
+                     static_cast<unsigned>(body_len),
+                     static_cast<int>(std::min<size_t>(body_len, 192)), body_str);
             copy_str(err_msg, sizeof(err_msg), "Ticket JSON invalid");
         }
         cJSON_Delete(root);
     } else if (terr != ESP_OK) {
+        ESP_LOGW(TAG, "Ticket transport error: %s", esp_err_to_name(terr));
         std::snprintf(err_msg, sizeof(err_msg), "Ticket %s", esp_err_to_name(terr));
     } else {
+        const size_t body_len = (response && response->body) ? response->body_len : 0;
+        ESP_LOGW(TAG, "Ticket HTTP %d (%u B): %.*s", status, static_cast<unsigned>(body_len),
+                 static_cast<int>(std::min<size_t>(body_len, 192)),
+                 (response && response->body) ? reinterpret_cast<const char *>(response->body) : "");
         std::snprintf(err_msg, sizeof(err_msg), "Ticket HTTP %d", status);
     }
 
@@ -584,6 +771,12 @@ void BubstalNet::Impl::destroy_ws_client()
         esp_websocket_client_stop(client);
         esp_websocket_client_destroy(client);
     }
+    if (state_mutex && xSemaphoreTake(state_mutex, pdMS_TO_TICKS(20)) == pdTRUE) {
+        telemetry.take_over_active = false;
+        telemetry.has_cursor = false;
+        telemetry.browser_connected = false;
+        xSemaphoreGive(state_mutex);
+    }
 }
 
 void BubstalNet::Impl::decode_task_fn(void *arg)
@@ -617,7 +810,30 @@ void BubstalNet::Impl::decode_task_fn(void *arg)
                 xSemaphoreGive(impl->state_mutex);
             }
 
-            if (slot_idx < 0) break;
+            if (slot_idx < 0) {
+                // Keep 1-second rate telemetry accurate (decays to 0 during idle).
+                if (xSemaphoreTake(impl->state_mutex, pdMS_TO_TICKS(20)) == pdTRUE) {
+                    const int64_t now_us = esp_timer_get_time();
+                    if (impl->rate_window_start_us == 0) {
+                        impl->rate_window_start_us = now_us;
+                    } else if (now_us - impl->rate_window_start_us >= 1000000) {
+                        const int64_t elapsed_ms = (now_us - impl->rate_window_start_us) / 1000;
+                        if (elapsed_ms > 0) {
+                            impl->telemetry.rx_kbps = static_cast<uint32_t>(
+                                (static_cast<uint64_t>(impl->window_bytes) * 1000ULL) /
+                                (static_cast<uint64_t>(elapsed_ms) * 1024ULL));
+                            impl->telemetry.fps_x10 = static_cast<uint32_t>(
+                                (static_cast<uint64_t>(impl->window_frames) * 10000ULL) /
+                                static_cast<uint64_t>(elapsed_ms));
+                        }
+                        impl->rate_window_start_us = now_us;
+                        impl->window_bytes = 0;
+                        impl->window_frames = 0;
+                    }
+                    xSemaphoreGive(impl->state_mutex);
+                }
+                break;
+            }
 
             const uint8_t *buf = impl->rx_slots[slot_idx];
             bool frame_rendered = false;
@@ -672,20 +888,55 @@ void BubstalNet::Impl::decode_task_fn(void *arg)
                     impl->send_keyframe_req_throttled();
                 }
             } else {
-                if (pkt_len >= 4 && buf[0] == 0xFF && buf[1] == 0xD8 &&
-                    xSemaphoreTake(impl->decoder_mutex, pdMS_TO_TICKS(200)) == pdTRUE) {
-                    const uint16_t w = impl->decoder->width();
-                    const uint16_t h = impl->decoder->height();
-                    const bool ok = impl->decoder->decode_and_blit_rect(0, 0, w, h, buf, pkt_len, &decode_us);
-                    xSemaphoreGive(impl->decoder_mutex);
-                    if (ok) {
-                        dirty.any = true;
-                        dirty.x1 = 0;
-                        dirty.y1 = 0;
-                        dirty.x2 = static_cast<uint16_t>(w - 1);
-                        dirty.y2 = static_cast<uint16_t>(h - 1);
-                        frame_rendered = true;
-                        is_full = true;
+                ++impl->wire_bin_count;
+                const JpegWireInfo jinfo = inspect_jpeg_wire(buf, pkt_len);
+                if (!jinfo.valid_soi) {
+                    if (!impl->logged_bad_binary) {
+                        impl->logged_bad_binary = true;
+                        ESP_LOGW(TAG, "WS wire raw_jpeg #%lu non-JPEG binary (%u B): %02x %02x %02x %02x %02x %02x %02x %02x",
+                                 static_cast<unsigned long>(impl->wire_bin_count),
+                                 static_cast<unsigned>(pkt_len),
+                                 pkt_len > 0 ? buf[0] : 0, pkt_len > 1 ? buf[1] : 0,
+                                 pkt_len > 2 ? buf[2] : 0, pkt_len > 3 ? buf[3] : 0,
+                                 pkt_len > 4 ? buf[4] : 0, pkt_len > 5 ? buf[5] : 0,
+                                 pkt_len > 6 ? buf[6] : 0, pkt_len > 7 ? buf[7] : 0);
+                    }
+                } else {
+                    if (impl->wire_bin_count == 1 ||
+                        jinfo.width != impl->last_jpeg_w ||
+                        jinfo.height != impl->last_jpeg_h ||
+                        jinfo.sof_marker != impl->last_jpeg_sof ||
+                        jinfo.y_sampling != impl->last_jpeg_samp) {
+                        impl->last_jpeg_w = jinfo.width;
+                        impl->last_jpeg_h = jinfo.height;
+                        impl->last_jpeg_sof = jinfo.sof_marker;
+                        impl->last_jpeg_samp = jinfo.y_sampling;
+                        ESP_LOGI(TAG,
+                                 "WS wire raw_jpeg #%lu: %u B, SOF=0x%02X (%ux%u), comp=%u %s (0x%02X), EOI=%s",
+                                 static_cast<unsigned long>(impl->wire_bin_count),
+                                 static_cast<unsigned>(pkt_len),
+                                 static_cast<unsigned>(jinfo.sof_marker),
+                                 static_cast<unsigned>(jinfo.width),
+                                 static_cast<unsigned>(jinfo.height),
+                                 static_cast<unsigned>(jinfo.num_components),
+                                 chroma_label(jinfo.num_components, jinfo.y_sampling),
+                                 static_cast<unsigned>(jinfo.y_sampling),
+                                 jinfo.valid_eoi ? "OK" : "MISSING");
+                    }
+                    if (xSemaphoreTake(impl->decoder_mutex, pdMS_TO_TICKS(200)) == pdTRUE) {
+                        const uint16_t w = impl->decoder->width();
+                        const uint16_t h = impl->decoder->height();
+                        const bool ok = impl->decoder->decode_and_blit_rect(0, 0, w, h, buf, pkt_len, &decode_us);
+                        xSemaphoreGive(impl->decoder_mutex);
+                        if (ok) {
+                            dirty.any = true;
+                            dirty.x1 = 0;
+                            dirty.y1 = 0;
+                            dirty.x2 = static_cast<uint16_t>(w - 1);
+                            dirty.y2 = static_cast<uint16_t>(h - 1);
+                            frame_rendered = true;
+                            is_full = true;
+                        }
                     }
                 }
             }
@@ -901,9 +1152,12 @@ void BubstalNet::Impl::net_watchdog_fn(void *arg)
         while (xSemaphoreTake(impl->http_done_sem, 0) == pdTRUE) {}
         impl->http_req_id = crystal_http_get(&http_opts, BubstalNet::Impl::http_ticket_callback, impl);
         if (impl->http_req_id == 0) {
+            ESP_LOGW(TAG, "crystal_http_get rejected ticket request (url_len=%u auth_len=%u)",
+                     static_cast<unsigned>(std::strlen(probe_ep.ticket_url)),
+                     static_cast<unsigned>(std::strlen(auth_hdr)));
             backoff_ms = next_backoff_ms(backoff_ms);
             backoff_until_us = esp_timer_get_time() + static_cast<int64_t>(backoff_ms) * 1000LL;
-            set_state(NetState::BackoffWait, "HTTP queue full");
+            set_state(NetState::BackoffWait, "HTTP request rejected");
             continue;
         }
 
@@ -962,6 +1216,14 @@ void BubstalNet::Impl::net_watchdog_fn(void *arg)
 
         impl->last_applied_seq = 0;
         impl->has_full_frame = false;
+        impl->wire_text_count = 0;
+        impl->wire_cursor_count = 0;
+        impl->wire_bin_count = 0;
+        impl->last_jpeg_w = 0;
+        impl->last_jpeg_h = 0;
+        impl->last_jpeg_sof = 0;
+        impl->last_jpeg_samp = 0;
+        impl->logged_bad_binary = false;
         impl->ws_connected.store(false);
         impl->ws_drop_event.store(false);
         if (xSemaphoreTake(impl->state_mutex, pdMS_TO_TICKS(50)) == pdTRUE) {
@@ -1018,8 +1280,12 @@ void BubstalNet::Impl::net_watchdog_fn(void *arg)
             continue;
         }
         ws_connect_start_us = esp_timer_get_time();
-        ESP_LOGI(TAG, "WebSocket connecting (gen=%lu proto=%s)",
+        ESP_LOGI(TAG, "WebSocket connecting (gen=%lu w=%u h=%u q=%u fps=%u proto=%s)",
                  static_cast<unsigned long>(++impl->ws_generation),
+                 static_cast<unsigned>(kCrystalP4StreamWidth),
+                 static_cast<unsigned>(kCrystalP4StreamHeight),
+                 static_cast<unsigned>(cfg.quality),
+                 static_cast<unsigned>(cfg.fps),
                  cfg.use_delta_v1 ? "delta_v1" : "raw_jpeg");
     }
 

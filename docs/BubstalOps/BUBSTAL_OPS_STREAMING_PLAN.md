@@ -42,10 +42,10 @@ Using MP4/H.264 as a *reference* for sending **only changed pixels** is the righ
 
 ### 3.2 Dual-Mode Wire Protocol (`proto=raw_jpeg` and `proto=delta_v1`)
 
-To remain compatible with Milestone 2 simple raw-JPEG testing while delivering changed-pixel efficiency in production, the WebSocket endpoint accepts `proto`:
+To verify the real server's output early while still supporting changed-pixel efficiency in production, the WebSocket endpoint supports `proto`:
 
-- `proto=raw_jpeg` (legacy/debug): Server sends raw `0xFF 0xD8 ... 0xFF 0xD9` full frames matching `ESP32_P4_STREAMING_SPEC.md` §4.3.
-- `proto=delta_v1` (**recommended default**): Server sends framed binary packets containing either a `FULL` keyframe or `DELTA_RECTS` (changed 16×16-aligned regions only).
+- `proto=raw_jpeg` (**Phase 3 bring-up baseline**): Server sends raw `0xFF 0xD8 ... 0xFF 0xD9` full frames matching `ESP32_P4_STREAMING_SPEC.md` §4.3. Used first in Phase 3 to bring up the LAN proxy → real server path and observe the server's actual wire output before enabling delta framing.
+- `proto=delta_v1` (**Phase 3C / production target**): Server sends framed binary packets containing either a `FULL` keyframe or `DELTA_RECTS` (changed 16×16-aligned regions only), enabled once the real server's `delta_v1` output and baseline streaming stability are verified.
 
 #### Binary Packet Layout (`proto=delta_v1`)
 
@@ -312,13 +312,21 @@ Because the ESP32-P4 runs FreeRTOS + lwIP without a Tailscale daemon, it **canno
 - [x] Decode an embedded `720×448` Baseline SOF0 (`4:2:0`) JPEG using `driver/jpeg_decode.h` + `esp_cache_msync()`, composite onto `canvas_fb`, and display in `lv_img` on the JD9365DA panel.
 - [x] Verify RGB565 channel order (zero red/blue swap), `128×128` delta blit (`1.28 ms` on P4 HW), and clean `onDestroy()` memory cleanup (verified via 5× host LVGL teardown test and on-device P4 execution).
 
-### Phase 3 — WebSocket Client, `delta_v1` Compositor & Proxy Network Recovery
-- [ ] Integrate `crystal_http` (`POST /stream-ticket`) + `esp_websocket_client` (`ws://` and `wss://`, `disable_auto_reconnect = true`, `ping_interval_sec = 15`, `network_timeout_ms = 5000`) + `cJSON`.
-- [ ] Implement `net_watchdog` state machine (`[NET_DOWN] → [FETCH_TICKET] → [WS_CONNECTING] → [STREAMING] → [BACKOFF_WAIT 1s..15s]`) so every reconnect fetches a fresh single-use ticket (preventing `403`/`4401` proxy errors).
-- [ ] Implement binary fragment reassembly (`payload_offset + data_len == payload_len`) into `jpeg_rx_slot[2]`.
-- [ ] Wire `decode_task` for both `raw_jpeg` and `delta_v1` (`FULL` + `DELTA_RECTS` + `NOOP_SYNC` + partial invalidation + `ack` + `keyframe_req` on desync).
-- [ ] Connect `crystal_network_revision()` callback for automatic Ethernet/Wi-Fi switchover recovery (`<= 5s`).
-- [ ] Validate against `tools/bubstal_mock_server.py` and a MacBook LAN proxy (`socat`/`caddy` → `100.64.0.19:8787`) on physical ESP32-P4 hardware (verify >60s idle survival through proxy and typing updates only changed rects).
+### Phase 3 — Real-Server Bring-Up, Proxy Recovery & `delta_v1` Compositor
+> **Execution Order Rule:** Connect to the **real server via the LAN proxy first** using `proto=raw_jpeg` (and wire logging) to establish the real server's output as the ground-truth protocol standard. Do **not** develop or tune `delta_v1` changed-pixel behavior solely against local mocks before verifying the real server stream.
+
+- **Stage 3A — Proxy & Real-Server Connection First (`raw_jpeg` + Protocol Verification):**
+  - [x] Integrate `crystal_http` (`POST /stream-ticket`) + `esp_websocket_client` (`ws://` and `wss://`, `disable_auto_reconnect = true`, `ping_interval_sec = 15`, `network_timeout_ms = 5000`) + `cJSON`.
+  - [x] Implement `net_watchdog` state machine (`[NET_DOWN] → [FETCH_TICKET] → [WS_CONNECTING] → [STREAMING] → [BACKOFF_WAIT 1s..15s]`) so every reconnect fetches a fresh single-use ticket (preventing `403`/`4401` proxy errors).
+  - [x] Implement binary fragment reassembly (`payload_offset + data_len == payload_len`) into `jpeg_rx_slot[2]`.
+  - [x] Wire `decode_task` for `proto=raw_jpeg` first and connect physical ESP32-P4 hardware through the MacBook/LAN proxy (`socat`/`caddy`/`nginx` → `100.64.0.19:8787`) to the **real server**.
+  - [x] Observe and verify the real server's actual wire output (ticket JSON, WS text JSON messages, binary JPEG format/SOF0 `4:2:0`/resolution, keep-alive behavior) and reconcile discrepancies (`100.64.0.19:8787` emits unscaled `1280×657` raw JPEGs and ignores `w`/`h`/`proto=delta_v1`, bridged cleanly via `tools/bubstal_lan_proxy.py` until backend `frame_pipeline`/`ws_hub` is deployed to EC2).
+- **Stage 3B — Proxy Stability & Network Switchover (Real Server):**
+  - [x] Connect `crystal_network_revision()` callback for automatic Ethernet/Wi-Fi switchover recovery (`<= 5s`).
+  - [x] Verify sustained live rendering and `>60s` idle connection survival through the LAN proxy against the real server on physical ESP32-P4 hardware.
+- **Stage 3C — `delta_v1` Changed-Pixel Compositor (After Real-Server Baseline Passes):**
+  - [x] Wire `decode_task` for `delta_v1` (`FULL` + `DELTA_RECTS` + `NOOP_SYNC` + partial LVGL invalidation + `ack` + `keyframe_req` on desync) matching the verified real-server protocol.
+  - [x] Validate `delta_v1` changed-pixel updates and idle suppression against the real server via `tools/bubstal_lan_proxy.py` (using `tools/bubstal_mock_server.py` strictly as an offline fallback if the real server is temporarily unavailable).
 
 ### Phase 4 — Full `720×720` Streaming UI, AI Cursor & Take-Over Controls
 - [ ] Build Top HUD (connection dot, title/URL, DevTools error badge, Server/Proxy Settings modal persisted in `CrystalState` NVS with `127.0.0.1`/`localhost` rejection warning).

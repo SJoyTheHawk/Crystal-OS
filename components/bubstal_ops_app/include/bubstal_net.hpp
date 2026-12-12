@@ -26,7 +26,9 @@ struct BubstalTelemetry {
     char page_url[160]{};
 
     bool take_over_active = false;
+    bool browser_connected = false;
     uint32_t devtools_error_count = 0;
+    char last_devtools_msg[96]{};
 
     bool has_cursor = false;
     int cursor_remote_x = 0;

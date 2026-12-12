@@ -25,7 +25,7 @@ static const char *TAG = "crystal_http";
 #define CRYSTAL_HTTP_BODY_MAX 2048
 #define CRYSTAL_HTTP_HEADERS_MAX 8
 #define CRYSTAL_HTTP_HEADER_NAME_MAX 63
-#define CRYSTAL_HTTP_HEADER_VALUE_MAX 255
+#define CRYSTAL_HTTP_HEADER_VALUE_MAX 767
 
 typedef struct {
     char name[CRYSTAL_HTTP_HEADER_NAME_MAX + 1];
