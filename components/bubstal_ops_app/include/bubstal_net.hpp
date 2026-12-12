@@ -81,6 +81,14 @@ public:
     bool lockDecoder(uint32_t timeout_ms);
     void unlockDecoder();
 
+#ifndef ESP_PLATFORM
+    // Host unit-test inspection helpers (compiled out on ESP32-P4 firmware).
+    void hostSetTelemetry(const BubstalTelemetry &tele);
+    size_t hostSentCount() const;
+    const char *hostSentAt(size_t index) const;
+    void hostClearSent();
+#endif
+
 private:
     struct Impl;
     Impl *impl_ = nullptr;

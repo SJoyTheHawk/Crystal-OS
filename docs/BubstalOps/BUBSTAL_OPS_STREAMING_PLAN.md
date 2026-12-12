@@ -329,10 +329,10 @@ Because the ESP32-P4 runs FreeRTOS + lwIP without a Tailscale daemon, it **canno
   - [x] Validate `delta_v1` changed-pixel updates and idle suppression against the real server via `tools/bubstal_lan_proxy.py` (using `tools/bubstal_mock_server.py` strictly as an offline fallback if the real server is temporarily unavailable).
 
 ### Phase 4 — Full `720×720` Streaming UI, AI Cursor & Take-Over Controls
-- [ ] Build Top HUD (connection dot, title/URL, DevTools error badge, Server/Proxy Settings modal persisted in `CrystalState` NVS with `127.0.0.1`/`localhost` rejection warning).
-- [ ] Build AI Cursor overlay (`200 ms` ease-out `lv_anim_t`, label pill, `4s` idle auto-hide, hidden during Take-Over).
-- [ ] Build Bottom Control & OTP Dock (`Take Over` toggle, `Scroll Up/Down`, `0–9`/`⌫`/`⏎` numpad, FPS & bandwidth telemetry).
-- [ ] Verify touch coordinate mapping accuracy (`720×448` → `1280×800`) and `30 ms` drag throttling.
+- [x] Build Top HUD (connection dot, title/URL, DevTools error badge, Server/Proxy Settings modal persisted in `CrystalState` NVS with `127.0.0.1`/`localhost` rejection warning).
+- [x] Build AI Cursor overlay (`200 ms` ease-out `lv_anim_t`, label pill, `4s` idle auto-hide, hidden during Take-Over).
+- [x] Build Bottom Control & OTP Dock (`Take Over` toggle, `Scroll Up/Down`, `0–9`/`⌫`/`⏎` numpad, FPS & bandwidth telemetry).
+- [x] Verify touch coordinate mapping accuracy (`720×448` → `1280×800`) and `30 ms` drag throttling.
 
 ### Phase 5 — End-to-End Integration & Soak Qualification
 - [ ] Point ESP32-P4 via the **LAN Proxy Server (`socat` / `caddy` / `nginx` on dev MacBook or LAN gateway)** at live `server/bubstal_ops_server` / EC2 Tailscale (`100.64.0.19:8787`) running Chromium (`1280×800`) + Hermes cursor events.

@@ -294,9 +294,13 @@ bool validate_config(const BubstalConfig &cfg, const char **out_error)
 
 #ifndef ESP_PLATFORM
 
+#include <string>
+#include <vector>
+
 struct BubstalNet::Impl {
     BubstalTelemetry telemetry{};
     BubstalConfig cfg{};
+    std::vector<std::string> sent_messages{};
 };
 
 BubstalNet::~BubstalNet() { stop(); }
@@ -338,9 +342,25 @@ void BubstalNet::updateConfig(const BubstalConfig &cfg)
         copy_str(impl_->telemetry.status_detail, sizeof(impl_->telemetry.status_detail), "Host simulation");
     }
 }
-void BubstalNet::requestReconnect() {}
-void BubstalNet::requestKeyframe() {}
-bool BubstalNet::sendText(const char *) { return false; }
+void BubstalNet::requestReconnect()
+{
+    if (impl_) {
+        ++impl_->telemetry.reconnect_count;
+    }
+}
+void BubstalNet::requestKeyframe()
+{
+    if (impl_) {
+        ++impl_->telemetry.keyframe_reqs;
+        impl_->sent_messages.emplace_back("{\"type\":\"keyframe_req\",\"last_seq\":0}");
+    }
+}
+bool BubstalNet::sendText(const char *json)
+{
+    if (!impl_ || !json || json[0] == '\0') return false;
+    impl_->sent_messages.emplace_back(json);
+    return true;
+}
 void BubstalNet::snapshotAndConsumeDirty(BubstalTelemetry *out)
 {
     if (!out) return;
@@ -353,6 +373,31 @@ void BubstalNet::snapshotAndConsumeDirty(BubstalTelemetry *out)
 }
 bool BubstalNet::lockDecoder(uint32_t) { return true; }
 void BubstalNet::unlockDecoder() {}
+
+void BubstalNet::hostSetTelemetry(const BubstalTelemetry &tele)
+{
+    if (impl_) {
+        impl_->telemetry = tele;
+    }
+}
+
+size_t BubstalNet::hostSentCount() const
+{
+    return impl_ ? impl_->sent_messages.size() : 0;
+}
+
+const char *BubstalNet::hostSentAt(size_t index) const
+{
+    if (!impl_ || index >= impl_->sent_messages.size()) return "";
+    return impl_->sent_messages[index].c_str();
+}
+
+void BubstalNet::hostClearSent()
+{
+    if (impl_) {
+        impl_->sent_messages.clear();
+    }
+}
 
 #else // ESP_PLATFORM
 
@@ -524,11 +569,16 @@ void BubstalNet::Impl::handle_text_message(const char *json, size_t len)
             const cJSON *title = cJSON_GetObjectItemCaseSensitive(root, "title");
             const cJSON *url = cJSON_GetObjectItemCaseSensitive(root, "url");
             const cJSON *conn = cJSON_GetObjectItemCaseSensitive(root, "connected");
-            if (cJSON_IsString(title) && title->valuestring[0] != '\0') {
-                copy_str(telemetry.page_title, sizeof(telemetry.page_title), title->valuestring);
-            }
+            const bool url_changed =
+                cJSON_IsString(url) && url->valuestring[0] != '\0' &&
+                std::strcmp(telemetry.page_url, url->valuestring) != 0;
             if (cJSON_IsString(url) && url->valuestring[0] != '\0') {
                 copy_str(telemetry.page_url, sizeof(telemetry.page_url), url->valuestring);
+            }
+            if (cJSON_IsString(title) && title->valuestring[0] != '\0') {
+                copy_str(telemetry.page_title, sizeof(telemetry.page_title), title->valuestring);
+            } else if (url_changed) {
+                telemetry.page_title[0] = '\0';
             }
             if (cJSON_IsBool(conn)) {
                 telemetry.browser_connected = cJSON_IsTrue(conn);

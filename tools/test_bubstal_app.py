@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Host LVGL + ASan/UBSan verification of BubstalOpsApp Phase 2 UI and lifecycle."""
+"""Host LVGL + ASan/UBSan verification of BubstalOpsApp Phase 4 UI, AI cursor, input, and lifecycle."""
 
 from __future__ import annotations
 
@@ -95,12 +95,18 @@ static void flush(lv_disp_drv_t *driver, const lv_area_t *area, lv_color_t *pixe
     lv_disp_flush_ready(driver);
 }
 
-static void capture_ppm(lv_disp_t *disp, const char *path)
+static void tick_ms(uint32_t ms)
 {
-    for (int i = 0; i < 8; ++i) {
+    const uint32_t steps = (ms + 15) / 16;
+    for (uint32_t i = 0; i < steps; ++i) {
         lv_tick_inc(16);
         lv_timer_handler();
     }
+}
+
+static void capture_ppm(lv_disp_t *disp, const char *path)
+{
+    tick_ms(128);
     lv_obj_invalidate(lv_scr_act());
     lv_refr_now(disp);
     FILE *f = std::fopen(path, "wb");
@@ -137,24 +143,111 @@ int main()
     assert(app.decoder_.initialized());
     assert(app.decode_count_ == 1);
     assert(std::strstr(lv_label_get_text(app.info_label_), "FULL 720x448 OK") != nullptr);
-    capture_ppm(disp, "bubstal_full.ppm");
+    capture_ppm(disp, "bubstal_main.ppm");
 
-    lv_event_send(app.btn_delta_, LV_EVENT_CLICKED, &app);
-    assert(app.decode_count_ == 2);
-    assert(app.delta_applied_);
-    assert(std::strstr(lv_label_get_text(app.info_label_), "DELTA 128x128 OK") != nullptr);
-    capture_ppm(disp, "bubstal_delta.ppm");
+    // 1. Simulate Streaming telemetry + AI Cursor + DevTools error
+    bubstal::BubstalTelemetry tele{};
+    tele.net_state = bubstal::NetState::Streaming;
+    std::snprintf(tele.route_name, sizeof(tele.route_name), "ETH");
+    std::snprintf(tele.status_detail, sizeof(tele.status_detail), "Streaming");
+    std::snprintf(tele.page_title, sizeof(tele.page_title), "OTP Verification - Bubstal");
+    tele.fps_x10 = 148;
+    tele.rx_kbps = 96;
+    tele.full_frames = 1;
+    tele.delta_frames = 12;
+    tele.last_decode_us = 11200;
+    tele.has_cursor = true;
+    tele.cursor_remote_x = 640;
+    tele.cursor_remote_y = 400;
+    std::snprintf(tele.cursor_action, sizeof(tele.cursor_action), "click");
+    std::snprintf(tele.cursor_label, sizeof(tele.cursor_label), "Verify Button");
+    tele.cursor_seq = 1;
+    tele.devtools_error_count = 2;
+    std::snprintf(tele.last_devtools_msg, sizeof(tele.last_devtools_msg), "TypeError: otpInput is null");
+    app.net_.hostSetTelemetry(tele);
 
-    const bool initial_proto = app.cfg_.use_delta_v1;
+    tick_ms(300);
+    assert(app.cursor_visible_);
+    assert(!lv_obj_has_flag(app.cursor_dot_, LV_OBJ_FLAG_HIDDEN));
+    assert(!lv_obj_has_flag(app.cursor_pill_, LV_OBJ_FLAG_HIDDEN));
+    assert(std::strcmp(lv_label_get_text(app.devtools_badge_lbl_), "! 2") == 0);
+    assert(std::strstr(lv_label_get_text(app.hud_title_), "OTP Verification") != nullptr);
+
+    // Move cursor -> 200ms ease-out animation runs
+    tele.cursor_remote_x = 960;
+    tele.cursor_remote_y = 260;
+    tele.cursor_seq = 2;
+    app.net_.hostSetTelemetry(tele);
+    tick_ms(260);
+    assert(app.cursor_visible_);
+    capture_ppm(disp, "bubstal_cursor.ppm");
+
+    // 4s idle auto-hide
+    tick_ms(4100);
+    assert(!app.cursor_visible_);
+    assert(lv_obj_has_flag(app.cursor_dot_, LV_OBJ_FLAG_HIDDEN));
+
+    // 2. DevTools modal inspect + clear badge
+    lv_event_send(app.btn_devtools_, LV_EVENT_CLICKED, &app);
+    assert(app.devtools_modal_ != nullptr);
+    assert(std::strstr(lv_label_get_text(app.devtools_msg_lbl_), "TypeError: otpInput is null") != nullptr);
+    app.closeDevtoolsModal();
+    assert(app.devtools_modal_ == nullptr);
+
+    // 3. Take Over + Touch drag throttling + Scroll + OTP numpad
+    app.net_.hostClearSent();
+    lv_event_send(app.btn_take_over_, LV_EVENT_CLICKED, &app);
+    assert(app.take_over_local_);
+    assert(app.net_.hostSentCount() == 1);
+    assert(std::strstr(app.net_.hostSentAt(0), "\"type\":\"take_over\",\"active\":true") != nullptr);
+
+    app.net_.hostClearSent();
+    app.handleViewportTouch(LV_EVENT_PRESSED, 360, 224, 1000);
+    app.handleViewportTouch(LV_EVENT_PRESSING, 370, 224, 1010); // throttled (<30ms)
+    app.handleViewportTouch(LV_EVENT_PRESSING, 380, 224, 1035); // sent (>=30ms)
+    app.handleViewportTouch(LV_EVENT_RELEASED, 380, 224, 1050);
+    assert(app.net_.hostSentCount() == 3);
+    assert(std::strstr(app.net_.hostSentAt(0), "\"mousePressed\"") != nullptr);
+    assert(std::strstr(app.net_.hostSentAt(1), "\"mouseMoved\"") != nullptr);
+    assert(std::strstr(app.net_.hostSentAt(2), "\"mouseReleased\"") != nullptr);
+
+    app.net_.hostClearSent();
+    lv_event_send(app.btn_scroll_dn_, LV_EVENT_CLICKED, &app);
+    assert(app.net_.hostSentCount() == 1);
+    assert(std::strstr(app.net_.hostSentAt(0), "\"mouseWheel\"") != nullptr);
+    assert(std::strstr(app.net_.hostSentAt(0), "\"deltaY\":360") != nullptr);
+
+    app.net_.hostClearSent();
+    lv_event_send(app.numpad_btns_[4], LV_EVENT_CLICKED, &app); // '5'
+    lv_event_send(app.numpad_btns_[11], LV_EVENT_CLICKED, &app); // Enter
+    assert(app.net_.hostSentCount() == 4);
+    assert(std::strstr(app.net_.hostSentAt(0), "\"key\":\"5\"") != nullptr);
+    assert(std::strstr(app.net_.hostSentAt(2), "\"key\":\"Enter\"") != nullptr);
+
+    // 4. Settings modal: loopback rejection warning + valid save & NVS persistence + Self-Test
+    lv_event_send(app.btn_settings_, LV_EVENT_CLICKED, &app);
+    assert(app.settings_modal_ != nullptr);
+    capture_ppm(disp, "bubstal_settings.ppm");
+
+    lv_textarea_set_text(app.ta_url_, "http://127.0.0.1:8787");
+    lv_textarea_set_text(app.ta_jwt_, "test-jwt-token");
+    app.applySettingsFromModal();
+    assert(app.settings_modal_ != nullptr);
+    assert(std::strstr(lv_label_get_text(app.settings_err_lbl_), "127.0.0.1") != nullptr);
+
+    lv_textarea_set_text(app.ta_url_, "http://192.168.1.183:8787");
     lv_event_send(app.btn_proto_, LV_EVENT_CLICKED, &app);
-    assert(app.cfg_.use_delta_v1 == !initial_proto);
+    app.applySettingsFromModal();
+    assert(app.settings_modal_ == nullptr);
+    assert(std::strcmp(app.cfg_.server_url, "http://192.168.1.183:8787") == 0);
     bubstal::BubstalConfig reloaded{};
     bubstal::load_config(app.state(), &reloaded);
-    assert(reloaded.use_delta_v1 == !initial_proto);
-    lv_event_send(app.btn_proto_, LV_EVENT_CLICKED, &app);
-    assert(app.cfg_.use_delta_v1 == initial_proto);
+    assert(std::strcmp(reloaded.server_url, "http://192.168.1.183:8787") == 0);
+    assert(!reloaded.use_delta_v1);
 
+    // 5. Pause/Resume/Destroy + 5x create/destroy leak check
     assert(app.onPause());
+    assert(!app.take_over_local_);
     assert(app.onResume());
     assert(app.onDestroy());
     assert(!app.decoder_.initialized());
@@ -163,24 +256,21 @@ int main()
 
     for (int cycle = 0; cycle < 5; ++cycle) {
         assert(app.onCreate());
-        for (int i = 0; i < 4; ++i) {
-            lv_tick_inc(16);
-            lv_timer_handler();
-        }
+        tick_ms(64);
         assert(app.onDestroy());
         assert(!app.decoder_.initialized());
         assert(app.resources_.report().clean());
         lv_obj_clean(lv_scr_act());
     }
 
-    std::puts("PASS: BubstalOpsApp Phase 2 LVGL layout, delta patch blit, and 5x clean teardown");
+    std::puts("PASS: BubstalOpsApp Phase 4 UI, AI cursor, input mapping, Settings modal, and 5x clean teardown");
     return 0;
 }
 '''
 
 
 def main() -> None:
-    work = ROOT / ".cache/bubstal-phase2-host"
+    work = ROOT / ".cache/bubstal-phase4-host"
     work.mkdir(parents=True, exist_ok=True)
     track = function(
         (ROOT / "components/crystal_app/src/crystal_app.cpp").read_text(),
@@ -193,7 +283,7 @@ def main() -> None:
 
     (work / "CMakeLists.txt").write_text(
         f'''cmake_minimum_required(VERSION 3.16)
-project(bubstal_phase2_host LANGUAGES C CXX)
+project(bubstal_phase4_host LANGUAGES C CXX)
 set(CMAKE_CXX_STANDARD 17)
 add_compile_options(-fsanitize=address,undefined -fno-omit-frame-pointer -Wall -Wextra)
 add_link_options(-fsanitize=address,undefined)
@@ -225,9 +315,15 @@ target_link_libraries(check PRIVATE lvgl)
         env=dict(os.environ, ASAN_OPTIONS="detect_leaks=0", UBSAN_OPTIONS="halt_on_error=1"),
         check=True,
     )
-    png_from_ppm(work / "bubstal_full.ppm", work / "bubstal_full.png")
-    png_from_ppm(work / "bubstal_delta.ppm", work / "bubstal_delta.png")
-    print(f"Captured host screenshots: {work / 'bubstal_full.png'} , {work / 'bubstal_delta.png'}")
+    png_from_ppm(work / "bubstal_main.ppm", work / "bubstal_main.png")
+    png_from_ppm(work / "bubstal_cursor.ppm", work / "bubstal_cursor.png")
+    png_from_ppm(work / "bubstal_settings.ppm", work / "bubstal_settings.png")
+    print(
+        "Captured host screenshots:",
+        work / "bubstal_main.png",
+        work / "bubstal_cursor.png",
+        work / "bubstal_settings.png",
+    )
 
 
 if __name__ == "__main__":
